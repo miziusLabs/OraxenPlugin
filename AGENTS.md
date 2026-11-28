@@ -21,3 +21,9 @@ Oraxen is a Paper/Folia plugin for versions 1.20.1 through 26.3 that allows admi
 - Do not mock Bukkit, Paper, or NMS objects like `ItemStack`, `ItemMeta`, `Block`, `Player`, `Location`, or `NMSHandler`.
 - Keep tests short and focused. One or two concise tests covering the actual regression or edge case beat a matrix of redundant cases. Extend an existing test file when one fits instead of creating a new file.
 - If the test setup is longer than the production logic under test, delete the test.
+
+#### Running builds and tests
+- Run focused tests with `./gradlew :test --tests '<package>.*' --no-daemon --max-workers=1 -Dorg.gradle.jvmargs=-Xmx1g`.
+- Build the plugin jar with `./gradlew shadowJar --no-daemon --max-workers=1 -Dorg.gradle.jvmargs=-Xmx1g`.
+- The first build decompiles both NMS dev bundles and needs about 4.5 GB for Vineflower. On machines with 8 GB of memory, add swap and run `./gradlew :nms:java21:paperweightUserdevSetup` and `./gradlew :nms:java25:paperweightUserdevSetup` one at a time with the same flags before building.
+- Start local test servers with `./scripts/server.sh --version <Paper|Folia>/<version>`. Use `--no-reset` to keep files copied into `plugins/Oraxen/` between runs.
