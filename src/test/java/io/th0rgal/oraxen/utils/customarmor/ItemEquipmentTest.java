@@ -1,6 +1,7 @@
 package io.th0rgal.oraxen.utils.customarmor;
 
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ItemEquipmentTest {
 
     @Test
-    void parsesDefaultIdAndStripsTextureExtension() {
+    void parsesDefaultIdAndStripsTextureExtension() throws InvalidConfigurationException {
         ConfigurationSection section = load("""
                 amethyst_helmet:
                   equipment:
@@ -21,17 +22,19 @@ class ItemEquipmentTest {
                     humanoid_leggings: default/armors/amethyst_armor_layer_2
                 """);
 
-        ItemEquipment equipment = ItemEquipment.parse(section, new ArrayList<>()::add);
+        List<String> warnings = new ArrayList<>();
+        ItemEquipment equipment = ItemEquipment.parse(section, warnings::add);
 
         assertNotNull(equipment);
         assertEquals("amethyst_helmet", equipment.id());
         assertEquals(Map.of(
                 EquipmentLayer.HUMANOID, "default/armors/amethyst_armor_layer_1",
                 EquipmentLayer.HUMANOID_LEGGINGS, "default/armors/amethyst_armor_layer_2"), equipment.layers());
+        assertTrue(warnings.isEmpty());
     }
 
     @Test
-    void rejectsNamespacedIdAndSkipsUnknownLayers() {
+    void rejectsNamespacedIdAndSkipsUnknownLayers() throws InvalidConfigurationException {
         ConfigurationSection section = load("""
                 amethyst_helmet:
                   equipment:
@@ -57,13 +60,9 @@ class ItemEquipmentTest {
         assertTrue(warnings.stream().anyMatch(warning -> warning.contains("unknown_layer")));
     }
 
-    private static ConfigurationSection load(String yaml) {
+    private static ConfigurationSection load(String yaml) throws InvalidConfigurationException {
         YamlConfiguration configuration = new YamlConfiguration();
-        try {
-            configuration.loadFromString(yaml);
-        } catch (Exception exception) {
-            throw new IllegalStateException(exception);
-        }
+        configuration.loadFromString(yaml);
         return configuration.getConfigurationSection("amethyst_helmet");
     }
 }
