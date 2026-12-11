@@ -1,7 +1,7 @@
 package io.th0rgal.oraxen.utils.drops;
 
 import io.th0rgal.oraxen.api.OraxenItems;
-import io.th0rgal.oraxen.api.OraxenFurniture;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureAppearance;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.mechanics.provided.misc.itemtype.ItemTypeMechanic;
 import io.th0rgal.oraxen.mechanics.provided.misc.itemtype.ItemTypeMechanicFactory;
@@ -180,15 +180,13 @@ public class Drop {
         Location location = baseEntity.getLocation().toBlockLocation();
         ItemStack placedItem = FurnitureMechanic.getFurnitureItem(baseEntity);
         ItemStack furnitureItem = sourceID.equals(OraxenItems.getIdByItem(placedItem)) ? placedItem : baseItem;
-        FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(baseEntity);
-        boolean placementModel = furnitureItem == placedItem && mechanic != null && mechanic.getPlacementModel(baseEntity) != null;
-        ItemUtils.editItemMeta(furnitureItem, (itemMeta) -> {
-            ItemMeta baseMeta = baseItem.getItemMeta();
-            // Clear the placement's empty custom name too, so it cannot hide the item name.
-            if (baseMeta != null)
+        ItemMeta baseMeta = baseItem.getItemMeta();
+        if (furnitureItem == placedItem && baseMeta != null) {
+            ItemUtils.editItemMeta(furnitureItem, itemMeta -> {
                 ItemUtils.setDisplayName(itemMeta, ItemUtils.getDisplayName(baseMeta));
-            if (placementModel) itemMeta.setItemModel(baseMeta != null && baseMeta.hasItemModel() ? baseMeta.getItemModel() : null);
-        });
+                FurnitureAppearance.copyModel(baseMeta, itemMeta);
+            });
+        }
 
         if (!canDrop(itemInHand) || !location.isWorldLoaded()) return;
         assert location.getWorld() != null;
