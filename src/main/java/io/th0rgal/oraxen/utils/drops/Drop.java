@@ -6,7 +6,6 @@ import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic
 import io.th0rgal.oraxen.mechanics.provided.misc.itemtype.ItemTypeMechanic;
 import io.th0rgal.oraxen.mechanics.provided.misc.itemtype.ItemTypeMechanicFactory;
 import io.th0rgal.oraxen.utils.BlockHelpers;
-import io.th0rgal.oraxen.utils.ItemUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.utils.wrappers.EnchantmentWrapper;
 import org.bukkit.Location;
@@ -178,15 +177,7 @@ public class Drop {
 
         ItemStack baseItem = OraxenItems.getItemById(sourceID).build();
         Location location = baseEntity.getLocation().toBlockLocation();
-        ItemStack placedItem = FurnitureMechanic.getFurnitureItem(baseEntity);
-        ItemStack furnitureItem = sourceID.equals(OraxenItems.getIdByItem(placedItem)) ? placedItem : baseItem;
-        ItemMeta baseMeta = baseItem.getItemMeta();
-        if (furnitureItem == placedItem && baseMeta != null) {
-            ItemUtils.editItemMeta(furnitureItem, itemMeta -> {
-                ItemUtils.setDisplayName(itemMeta, ItemUtils.getDisplayName(baseMeta));
-                FurnitureAppearance.copyModel(baseMeta, itemMeta);
-            });
-        }
+        ItemStack furnitureItem = FurnitureMechanic.getDropItem(baseEntity, sourceID, baseItem);
 
         if (!canDrop(itemInHand) || !location.isWorldLoaded()) return;
         assert location.getWorld() != null;
