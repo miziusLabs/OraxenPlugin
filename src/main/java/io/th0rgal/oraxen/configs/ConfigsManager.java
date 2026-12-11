@@ -374,6 +374,7 @@ public class ConfigsManager {
      * Holds parsing state for glyph configuration processing.
      */
     private static class GlyphParseContext {
+        final GlyphTemplates templates = new GlyphTemplates();
         final Map<String, Character> charPerGlyph = new HashMap<>();
         final Set<Integer> usedCodepoints = new HashSet<>();
         final List<String> invalidAscentGlyphs = new ArrayList<>();
@@ -409,7 +410,7 @@ public class ConfigsManager {
         GlyphParseOutput output = new GlyphParseOutput();
         GlyphParseContext ctx = new GlyphParseContext();
 
-        collectExistingCodepoints(glyphFiles, ctx);
+        indexGlyphs(glyphFiles, ctx);
         parseAllGlyphFiles(glyphFiles, output, ctx);
         logInvalidGlyphAscents(ctx);
 
@@ -440,6 +441,7 @@ public class ConfigsManager {
 
             YamlConfiguration configuration = OraxenYaml.loadConfiguration(file);
             GlyphFileParseResult result = parseAllGlyphsFromFile(file, configuration, output, ctx);
+            ctx.templates.removeInheritedValues();
             saveConfigIfChanged(file, configuration, result.fileChanged, result.forceSave);
         }
     }
@@ -454,8 +456,9 @@ public class ConfigsManager {
 
         for (String key : configuration.getKeys(false)) {
             ConfigurationSection glyphSection = configuration.getConfigurationSection(key);
-            if (glyphSection == null)
+            if (glyphSection == null || ctx.templates.isTemplateOnly(key, glyphSection))
                 continue;
+            ctx.templates.apply(key, glyphSection);
 
             // Check for reference glyph
             if (ReferenceGlyph.isReferenceGlyph(glyphSection)) {
@@ -500,7 +503,7 @@ public class ConfigsManager {
         List<Glyph> output = new ArrayList<>();
         GlyphParseContext ctx = new GlyphParseContext();
 
-        collectExistingCodepoints(glyphFiles, ctx);
+        indexGlyphs(glyphFiles, ctx);
         parseGlyphFiles(glyphFiles, output, ctx);
         logInvalidGlyphAscents(ctx);
 
@@ -542,15 +545,16 @@ public class ConfigsManager {
     }
 
     /**
-     * First pass: collects all existing codepoints from glyph files.
+     * Index templates and codepoints before resolving references across files.
      */
-    private void collectExistingCodepoints(List<File> glyphFiles, GlyphParseContext ctx) {
+    private void indexGlyphs(List<File> glyphFiles, GlyphParseContext ctx) {
         for (File file : glyphFiles) {
             YamlConfiguration configuration = OraxenYaml.loadConfiguration(file);
             for (String key : configuration.getKeys(false)) {
                 ConfigurationSection glyphSection = configuration.getConfigurationSection(key);
                 if (glyphSection == null)
                     continue;
+                ctx.templates.index(key, glyphSection);
                 collectCodepointsFromSection(key, glyphSection, ctx);
             }
         }
@@ -598,6 +602,7 @@ public class ConfigsManager {
         for (File file : glyphFiles) {
             YamlConfiguration configuration = OraxenYaml.loadConfiguration(file);
             GlyphFileParseResult result = parseGlyphsFromFile(file, configuration, output, ctx);
+            ctx.templates.removeInheritedValues();
             saveConfigIfChanged(file, configuration, result.fileChanged, result.forceSave);
         }
     }
@@ -614,8 +619,9 @@ public class ConfigsManager {
 
         for (String key : configuration.getKeys(false)) {
             ConfigurationSection glyphSection = configuration.getConfigurationSection(key);
-            if (glyphSection == null)
+            if (glyphSection == null || ctx.templates.isTemplateOnly(key, glyphSection))
                 continue;
+            ctx.templates.apply(key, glyphSection);
 
             GlyphParseResult result = createGlyph(key, glyphSection, ctx);
             collectInvalidGlyphAscent(result.glyph, file, ctx);
