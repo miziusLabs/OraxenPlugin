@@ -20,7 +20,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /** Internal render variants for placed furniture, separate from its inventory item. */
@@ -105,14 +104,19 @@ public final class FurnitureAppearance {
         ItemMeta source = variant.build().getItemMeta();
         ItemMeta target = result.getItemMeta();
         if (source == null || target == null) return result;
-        if (VersionUtil.atOrAbove("1.21.2"))
-            target.setItemModel(source.hasItemModel() ? source.getItemModel() : null);
-        CustomModelDataHelper.setCustomModelData(target, CustomModelDataHelper.getCustomModelData(source));
-        CustomModelDataHelper.ComponentData component = CustomModelDataHelper.getComponentData(source);
-        CustomModelDataHelper.setComponentData(target,
-                component != null ? component.strings() : List.of(),
-                component != null ? component.floats() : List.of());
+        copyModel(source, target);
         result.setItemMeta(target);
         return result;
+    }
+
+    // Placement keeps the inventory schema hash, so drops must reverse the model swap explicitly.
+    public static void copyModel(ItemMeta source, ItemMeta target) {
+        if (VersionUtil.atOrAbove("1.21.2"))
+            target.setItemModel(source.hasItemModel() ? source.getItemModel() : null);
+        CustomModelDataHelper.ComponentData component = CustomModelDataHelper.getComponentData(source);
+        if (component != null)
+            CustomModelDataHelper.setComponentData(target, component.strings(), component.floats());
+        else
+            CustomModelDataHelper.setCustomModelData(target, CustomModelDataHelper.getCustomModelData(source));
     }
 }
