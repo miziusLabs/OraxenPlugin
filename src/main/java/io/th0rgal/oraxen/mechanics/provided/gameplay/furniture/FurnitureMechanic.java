@@ -1321,6 +1321,36 @@ public class FurnitureMechanic extends Mechanic {
         };
     }
 
+    public static ItemStack getDropItem(Entity entity, String itemId, ItemStack inventoryItem) {
+        ItemStack placed = getFurnitureItem(entity);
+        if (!itemId.equals(OraxenItems.getIdByItem(placed)) || placed.getType() != inventoryItem.getType())
+            return inventoryItem;
+
+        ItemMeta original = inventoryItem.getItemMeta();
+        if (original == null) return placed;
+        FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(itemId);
+        ItemUtils.editItemMeta(placed, meta -> {
+            ItemUtils.setDisplayName(meta, ItemUtils.getDisplayName(original));
+            if (mechanic == null) return;
+            if (mechanic.appearance != null) {
+                FurnitureAppearance.copyModel(original, meta);
+            } else if (VersionUtil.atOrAbove("1.21.2") && meta.hasItemModel()
+                    && mechanic.isFurnitureModel(entity, meta.getItemModel())) {
+                meta.setItemModel(original.hasItemModel() ? original.getItemModel() : null);
+            }
+        });
+        return placed;
+    }
+
+    private boolean isFurnitureModel(Entity entity, NamespacedKey model) {
+        if (model.equals(getPlacementModel(entity))) return true;
+        String prefix = getItemID() + "/";
+        if (!model.getNamespace().equals("oraxen") || !model.getKey().startsWith(prefix)) return false;
+        String key = model.getKey().substring(prefix.length());
+        if (hasJukeboxActiveModel() && key.equals(jukebox.getActiveModel())) return true;
+        return hasGrowthStages() && growthStages.stream().anyMatch(stage -> key.equals(stage.getModelKey()));
+    }
+
     public static void setFurnitureItem(Entity entity, ItemStack item) {
         switch (entity.getType()) {
             case ITEM_FRAME, GLOW_ITEM_FRAME -> ((ItemFrame) entity).setItem(item, false);
