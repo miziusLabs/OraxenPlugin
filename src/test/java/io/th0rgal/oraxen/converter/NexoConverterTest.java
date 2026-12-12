@@ -104,10 +104,23 @@ class NexoConverterTest {
         assertEquals("nexo.emoji.heart", glyph.getString("heart.chat.permission"));
         assertEquals(List.of("<3"), glyph.getStringList("heart.chat.placeholders"));
         assertEquals(String.valueOf((char) 42001), glyph.getString("heart.char"));
-        assertEquals("sword", result("recipes/shaped.yml").getString("blade.result.oraxen_item"));
-        assertEquals("empty_handle", result("recipes/shaped.yml").getString("blade.ingredients.H.oraxen_item"));
+        assertEquals("sword", result("recipes/shaped.yml").getString("blade.result.oraxen-item"));
+        assertEquals("empty_handle", result("recipes/shaped.yml").getString("blade.ingredients.H.oraxen-item"));
         assertEquals("sword", result("items/loot.yml").getMapList("table.mechanics.furniture.drop.loots").getFirst().get("oraxen_item"));
         assertEquals(original, Files.readString(input().resolve("items/nested/tools.yml")));
+    }
+
+    @Test void mergesRecipeFoldersAndRejectsDuplicateIds() throws Exception {
+        source("recipes/shaped/tools/a.yml", "axe: {result: {nexo_item: axe}}");
+        source("recipes/shaped/b.yml", "hoe: {result: {minecraft_type: STONE_HOE}}");
+        source("recipes/disabled_recipes.yml", "- minecraft:bread");
+        new NexoConverter().convert(input(), output());
+        var recipes = result("recipes/shaped.yml");
+        assertEquals("axe", recipes.getString("axe.result.oraxen-item"));
+        assertEquals("STONE_HOE", recipes.getString("hoe.result.minecraft-type"));
+        assertEquals(List.of("minecraft:bread"), result("recipes/disabled.yml").getStringList("disabled"));
+        source("recipes/shaped.yml", "axe: {}");
+        assertThrows(IOException.class, () -> new NexoConverter().convert(input(), directory.resolve("second")));
     }
 
     @Test void retainsNamespacedAssetsAndMovesExternalPacksWithoutUnpacking() throws Exception {
@@ -135,7 +148,10 @@ class NexoConverterTest {
                         barrier: ['0,0,0', '0,1,0']
                         interaction: '0,0.5,0 1,1.5'
                       seats: '0,0.5,0 90'
-                      lights: '0,1,0 12'
+                      lights:
+                        lights: [12, '0..1,1,0 14']
+                      clickActions:
+                        - actions: ['message: hello']
                       properties:
                         display_transform: NONE
                         scale:
@@ -156,8 +172,10 @@ class NexoConverterTest {
         assertEquals(List.of("0,0.5,0 90"), yaml.getStringList(base + "seats"));
         assertEquals(5, yaml.getInt(base + "storage.rows"));
         assertFalse(yaml.contains(base + "hitbox"));
-        assertFalse(yaml.contains(base + "beds"));
-        assertEquals(2, converted.warnings().size());
+        assertEquals(List.of("0,0,0"), yaml.getStringList(base + "beds"));
+        assertEquals(List.of("0,0,0 12", "0,1,0 14", "1,1,0 14"), yaml.getStringList(base + "lights"));
+        assertEquals("click", yaml.getMapList(base + "events").getFirst().get("trigger"));
+        assertEquals(1, converted.warnings().size());
         assertTrue(Files.readString(output().resolve("conversion-report.txt")).contains("vending_machine"));
     }
 
@@ -204,6 +222,16 @@ class NexoConverterTest {
                   material: CHAINMAIL_LEGGINGS
                   CustomArmor:
                     id: forest
+                carpet:
+                  material: PAPER
+                  CustomArmor:
+                    id: forest
+                    llama_armor: forest:item/armor_layer_1
+                wings:
+                  material: ELYTRA
+                  CustomArmor:
+                    id: forest
+                    elytra: forest:item/armor_layer_1
                 disc:
                   material: MUSIC_DISC_13
                   Components:
@@ -246,6 +274,11 @@ class NexoConverterTest {
         assertFalse(yaml.contains("helmet.CustomArmor"));
         var equipment = JsonParser.parseString(Files.readString(output().resolve("pack/assets/nexo/equipment/forest.json"))).getAsJsonObject();
         assertTrue(equipment.getAsJsonObject("layers").has("humanoid_leggings"));
+        assertTrue(equipment.getAsJsonObject("layers").has("wings"));
+        assertTrue(equipment.getAsJsonObject("layers").has("llama_body"));
+        assertEquals("BODY", yaml.getString("carpet.components.equippable.slot"));
+        assertEquals(List.of("llama", "trader_llama"), yaml.getStringList("carpet.components.equippable.allowed_entity_types"));
+        assertEquals("CHEST", yaml.getString("wings.components.equippable.slot"));
         assertEquals("layer-one", Files.readString(output().resolve("pack/assets/nexo/textures/entity/equipment/humanoid/forest.png")));
         assertEquals("forest:music.forest", yaml.getString("disc.components.jukebox_playable.song_key"));
         assertEquals("forest:landscape", yaml.getString("painting.components.painting_variant"));
@@ -306,6 +339,30 @@ class NexoConverterTest {
         assertFalse(chairs.contains("explicit.displayname"));
         assertFalse(chairs.contains("explicit.customname"));
         assertEquals("forest:placed", chairs.getString("explicit.mechanics.furniture.appearance.model"));
+    }
+
+    @Test void resolvesMultipleTemplatesAndExpandsItemPlaceholders() throws Exception {
+        source("items/base.yml", """
+                base:
+                  itemname: <item_id_capitalized>
+                  lore: [before, '<lore>', after]
+                  Pack:
+                    model: forest:item/<item_id>
+                metal:
+                  material: IRON_INGOT
+                """);
+        source("items/products.yml", """
+                iron_key:
+                  templates: [base, metal]
+                  lore: [middle]
+                """);
+        new NexoConverter().convert(input(), output());
+        var key = result("items/products.yml").getConfigurationSection("iron_key");
+        assertEquals("Iron Key", key.getString("name"));
+        assertEquals("forest:item/iron_key", key.getString("pack.model"));
+        assertEquals("IRON_INGOT", key.getString("material"));
+        assertEquals(List.of("before", "middle", "after"), key.getStringList("lore"));
+        assertFalse(key.contains("templates"));
     }
 
     @Test void keepsInheritedHitboxesAndTridentModelsFromTemplates() throws Exception {
@@ -392,7 +449,7 @@ class NexoConverterTest {
                           - '1,0,0 0.5 90 true'
                           - '0,0,0 2'
                           - 'NaN,0,0 0.25'
-                        shulker: '0,0,0'
+                        shulkers: ['0,0,0', '1,0,0 1.2 1.5 EAST']
                         barrier: origin
                         interaction: '0,0,0 1,1'
                 """);
@@ -401,6 +458,7 @@ class NexoConverterTest {
         assertEquals(List.of("0,0.5,0 0.25", "1,0,0 0.5"), chair.getStringList("ghasts"));
         assertEquals(List.of("0,0,0"), chair.getStringList("barriers"));
         assertEquals(List.of("0,0,0 1,1"), chair.getStringList("hitboxes"));
+        assertEquals(List.of("1,0,0 1.2 50 EAST"), chair.getStringList("shulkers"));
         assertFalse(chair.contains("hitbox"));
         assertTrue(converted.warnings().stream().anyMatch(w -> w.contains("rotation and visibility")));
         assertEquals(2, converted.warnings().stream().filter(w -> w.contains("invalid offset or scale")).count());
@@ -437,6 +495,8 @@ class NexoConverterTest {
         source("items/tool.yml", """
                 tool:
                   Mechanics:
+                    soulbound:
+                      lose_chance: 0.25
                     bigmining:
                       radius: 2
                       depth: 3
@@ -454,6 +514,7 @@ class NexoConverterTest {
         assertEquals(2, tool.getInt("tool.mechanics.mining.radius"));
         assertEquals(3, tool.getInt("tool.mechanics.mining.depth"));
         assertFalse(tool.contains("tool.mechanics.bigmining"));
+        assertEquals(25, tool.getInt("tool.mechanics.soulbound.lose_chance"));
     }
 
     @Test void filtersSettingsAndPreservesExplicitTargetValues() throws Exception {
@@ -499,6 +560,9 @@ class NexoConverterTest {
         source("glyphs/icons.yml", """
                 heart:
                   texture: forest:heart
+                icon:
+                  reference: heart
+                  index: 1
                 """);
         source("items/blocks.yml", """
                 chair:
@@ -506,6 +570,13 @@ class NexoConverterTest {
                     furniture:
                       hitbox:
                         barrier: ['-1..1,0,0', origin]
+                stone:
+                  Mechanics:
+                    custom_block:
+                      type: NOTEBLOCK
+                      custom_variation: 51
+                      limited_placing:
+                        nexo_blocks: [plant]
                 plant:
                   Mechanics:
                     stringblock:
@@ -518,6 +589,11 @@ class NexoConverterTest {
         assertEquals("#11000000", glyph.getString("heart.appearance.shadow_color"));
         var block = result("items/blocks.yml");
         assertEquals(4, block.getStringList("chair.mechanics.furniture.barriers").size());
+        assertEquals("heart", glyph.getString("icon.reference.glyph"));
+        assertEquals(1, glyph.getInt("icon.reference.index"));
+        assertEquals("FULL", block.getString("stone.mechanics.block.type"));
+        assertFalse(block.contains("stone.mechanics.block.custom_variation"));
+        assertEquals(List.of("plant"), block.getStringList("stone.mechanics.block.limited_placing.oraxen_blocks"));
         assertEquals("STRING", block.getString("plant.mechanics.block.type"));
         assertEquals(4, block.getInt("plant.mechanics.block.custom_variation"));
     }
@@ -564,13 +640,21 @@ class NexoConverterTest {
         assertEquals("live setup", Files.readString(directory.resolve("live.yml")));
     }
 
-    @Test void rejectsDuplicateItemIdsAndSymlinkedInput() throws Exception {
+    @Test void rejectsDuplicateItemIds() throws Exception {
         source("items/a.yml", "item: {}\n");
         source("items/b.yml", "item: {}\n");
         assertThrows(IOException.class, () -> new NexoConverter().convert(input(), output()));
-        Files.delete(input().resolve("items/b.yml"));
+        assertFalse(Files.exists(output()));
+    }
+
+    @Test void rejectsSymlinkedInput() throws Exception {
+        Files.createDirectories(input());
         Path outside = Files.writeString(directory.resolve("private.txt"), "not an asset");
-        Files.createSymbolicLink(input().resolve("linked.txt"), outside);
+        try {
+            Files.createSymbolicLink(input().resolve("linked.txt"), outside);
+        } catch (java.nio.file.FileSystemException | UnsupportedOperationException exception) {
+            org.junit.jupiter.api.Assumptions.abort("Cannot create symbolic links here. " + exception.getMessage());
+        }
         assertThrows(IOException.class, () -> new NexoConverter().convert(input(), output()));
         assertFalse(Files.exists(output()));
     }
