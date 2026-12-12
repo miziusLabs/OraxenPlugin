@@ -3,10 +3,13 @@ package io.th0rgal.oraxen.converter;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.th0rgal.oraxen.configs.ClickActionsMigration;
 import io.th0rgal.oraxen.configs.FurnitureConfigMigration;
+import io.th0rgal.oraxen.configs.SoulboundConfigMigration;
 import io.th0rgal.oraxen.configs.MiningConfigMigration;
 import io.th0rgal.oraxen.configs.SettingsMigration;
 import io.th0rgal.oraxen.items.ItemMigrator;
+import io.th0rgal.oraxen.recipes.RecipeMigration;
 import io.th0rgal.oraxen.utils.OraxenYaml;
 import com.google.gson.JsonParser;
 import org.bukkit.configuration.ConfigurationSection;
@@ -34,6 +37,12 @@ public final class NexoConverter {
     private static final Set<String> MECHANICS = Set.of("furniture", "trident", "music_disc", "durability",
             "food", "repair", "hat", "soulbound", "backpack", "armor_effects", "commands", "misc",
             "consumable", "consumable_potion_effects", "aura", "skin", "skinnable", "block", "mining");
+    private static final Map<String, String> BLOCK_TYPES = Map.of(
+            "noteblock", "FULL", "stringblock", "STRING", "chorusblock", "CHORUS");
+    private static final Map<String, String> ARMOR_LAYERS = Map.of(
+            "layer1", "humanoid", "layer2", "humanoid_leggings", "elytra", "wings",
+            "wolf_armor", "wolf_body", "horse_armor", "horse_body", "llama_armor", "llama_body",
+            "nautilus_armor", "nautilus_body");
     private final List<String> warnings = new ArrayList<>();
     private final Map<String, ConfigurationSection> items = new LinkedHashMap<>();
     // Unconverted copies, so template lookups do not depend on conversion order.
@@ -80,6 +89,10 @@ public final class NexoConverter {
                     copy(file, target);
                 } else if ((CONFIG_FOLDERS.contains(root) && isYaml(file)) || (relative.getNameCount() == 1
                         && (SHARED_CONFIGS.contains(root) || root.equals("sounds.yml") || root.equals("paintings.yml")))) {
+                    if (root.equals("recipes")) {
+                        collectRecipes(file, relative);
+                        continue;
+                    }
                     YamlConfiguration yaml = load(file);
                     configs.put(relative, yaml);
                     if (root.equals("items")) {
@@ -98,6 +111,7 @@ public final class NexoConverter {
                     warn(relative.toString(), "file has no supported import mapping and was skipped");
                 }
             }
+            expandTemplates();
             for (var entry : configs.entrySet()) {
                 if (!entry.getKey().getName(0).toString().equals("items")) continue;
                 for (String id : entry.getValue().getKeys(false)) {
@@ -141,8 +155,117 @@ public final class NexoConverter {
         }
     }
 
+    private void expandTemplates() throws IOException {
+        Map<String, Map<String, Object>> resolved = new HashMap<>();
+        for (String id : items.keySet()) {
+            ConfigurationSection raw = sourceItems.get(id);
+            ConfigurationSection parent = sourceItems.get(raw.getString("template"));
+            if (!raw.isList("templates") && !raw.isString("template")) continue;
+            // Keep simple native templates so Oraxen can still apply later edits to them.
+            if (!raw.isList("templates") && parent != null && parent.getBoolean("template")
+                    && parent.getValues(true).values().stream().noneMatch(NexoConverter::hasPlaceholder))
+                continue;
+            var values = resolveTemplate(id, resolved, new HashSet<>());
+            ConfigurationSection item = items.get(id);
+            for (String key : item.getKeys(false)) item.set(key, null);
+            values.forEach((key, value) -> item.set(key, expandValue(value, id)));
+            if (raw.getBoolean("template")) item.set("template", true);
+        }
+        // Keep model lookups independent of the order in which the items are converted.
+        for (String id : resolved.keySet()) {
+            ConfigurationSection snapshot = new YamlConfiguration().createSection(id);
+            items.get(id).getValues(true).forEach((key, value) -> {
+                if (!(value instanceof ConfigurationSection)) snapshot.set(key, value);
+            });
+            sourceItems.put(id, snapshot);
+        }
+    }
+
+    private Map<String, Object> resolveTemplate(String id, Map<String, Map<String, Object>> resolved,
+                                                Set<String> visiting) throws IOException {
+        if (resolved.containsKey(id)) return resolved.get(id);
+        if (!visiting.add(id)) throw new IOException("Circular item template at " + id);
+        ConfigurationSection raw = sourceItems.get(id);
+        if (raw == null) throw new IOException("Missing item template " + id);
+        Map<String, Object> values = new LinkedHashMap<>();
+        List<String> parents = raw.getStringList("templates");
+        if (raw.isString("template")) parents.addFirst(raw.getString("template"));
+        for (String parent : parents) values.putAll(resolveTemplate(parent, resolved, visiting));
+        Object lore = values.get("lore");
+        raw.getValues(true).forEach((key, value) -> {
+            if (!(value instanceof ConfigurationSection) && !key.equals("template") && !key.equals("templates"))
+                values.put(key, value);
+        });
+        if (lore instanceof List<?> lines && lines.contains("<lore>")) {
+            List<Object> merged = new ArrayList<>();
+            for (Object line : lines) {
+                if ("<lore>".equals(line)) merged.addAll(raw.getStringList("lore"));
+                else merged.add(line);
+            }
+            values.put("lore", merged);
+        }
+        visiting.remove(id);
+        resolved.put(id, values);
+        return values;
+    }
+
+    private static boolean hasPlaceholder(Object value) {
+        if (value instanceof List<?> list) return list.stream().anyMatch(NexoConverter::hasPlaceholder);
+        if (value instanceof Map<?, ?> map) return map.values().stream().anyMatch(NexoConverter::hasPlaceholder);
+        return value instanceof String text && (text.contains("<item_id") || text.contains("<lore>"));
+    }
+
+    private static Object expandValue(Object value, String id) {
+        if (value instanceof List<?> list) return list.stream().map(entry -> expandValue(entry, id)).toList();
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            map.forEach((key, child) -> result.put(key.toString(), expandValue(child, id)));
+            return result;
+        }
+        if (!(value instanceof String text) || !text.contains("<item_id")) return value;
+        String name = java.util.Arrays.stream(id.split("_")).filter(word -> !word.isEmpty())
+                .map(word -> Character.toUpperCase(word.charAt(0)) + word.substring(1))
+                .collect(java.util.stream.Collectors.joining(" "));
+        return text.replace("<item_id>", id).replace("<item_id_capitalized>", name);
+    }
+
+    private void collectRecipes(Path file, Path relative) throws IOException {
+        String type = relative.getName(1).toString();
+        if (relative.getNameCount() == 2) type = type.substring(0, type.lastIndexOf('.'));
+        if (type.equals("disabled_recipes")) type = "disabled";
+        if (!Set.of("shaped", "shapeless", "furnace", "blasting", "campfire", "smoking", "stonecutting",
+                "smithing", "cauldron", "anvil", "grindstone", "brewing", "shaped-transform", "shapeless-transform",
+                "tags", "disabled").contains(type)) {
+            warn(relative.toString(), "unsupported recipe type was skipped");
+            return;
+        }
+        YamlConfiguration target = configs.computeIfAbsent(Path.of("recipes", type + ".yml"), key -> new YamlConfiguration());
+        YamlConfiguration source;
+        if (type.equals("disabled")) {
+            String content = Files.readString(file);
+            source = new YamlConfiguration();
+            try {
+                source.loadFromString("entries:\n" + content.indent(2));
+            } catch (InvalidConfigurationException exception) {
+                throw new IOException("Invalid disabled recipes in " + relative, exception);
+            }
+            List<String> disabled = target.getStringList("disabled");
+            disabled.addAll(source.getStringList(source.isList("entries") ? "entries" : "entries.disabled"));
+            target.set("disabled", disabled);
+            return;
+        }
+        source = load(file);
+        for (String id : source.getKeys(false)) {
+            for (String option : List.of("trim_pattern", "copy_components"))
+                if (source.contains(id + "." + option)) warn(relative + " / " + id + "." + option, "review this recipe manually");
+            if (target.contains(id)) throw new IOException("Duplicate " + type + " recipe '" + id + "' in " + relative);
+            target.set(id, source.get(id));
+        }
+    }
+
     private void convertItem(ConfigurationSection item, String context) throws IOException {
         ItemMigrator.migrateNames(item);
+        unsupported(item, "ItemModel", context);
         rename(item, "Pack", "pack");
         rename(item, "Components", "components");
         rename(item, "Mechanics", "mechanics");
@@ -172,13 +295,29 @@ public final class NexoConverter {
         if (armor != null) convertArmor(item, armor, context);
         ConfigurationSection mechanics = item.getConfigurationSection("mechanics");
         if (mechanics == null) return;
-        for (var legacy : Map.of("noteblock", "FULL", "stringblock", "STRING").entrySet()) {
+        ConfigurationSection customBlock = mechanics.getConfigurationSection("custom_block");
+        if (customBlock != null) {
+            String type = customBlock.getString("type", "NOTEBLOCK").toLowerCase(Locale.ROOT);
+            if (BLOCK_TYPES.containsKey(type)) {
+                customBlock.set("type", BLOCK_TYPES.get(type));
+                if (customBlock.contains("custom_variation")) {
+                    customBlock.set("custom_variation", null);
+                    warn(context, "Oraxen will allocate a new block variation. Existing world blocks are not migrated.");
+                }
+                rename(mechanics, "custom_block", "block");
+            }
+        }
+        for (var legacy : BLOCK_TYPES.entrySet()) {
             if (mechanics.isConfigurationSection(legacy.getKey())) {
                 rename(mechanics, legacy.getKey(), "block");
                 if (!mechanics.contains("block.type")) mechanics.set("block.type", legacy.getValue());
             }
         }
         MiningConfigMigration.migrateItem(item);
+        SoulboundConfigMigration.migrateItem(item);
+        for (String key : List.of("block", "furniture"))
+            rename(mechanics, key + ".limited_placing.nexo_blocks", key + ".limited_placing.oraxen_blocks");
+        ClickActionsMigration.migrate(mechanics);
         for (String key : new ArrayList<>(mechanics.getKeys(false))) {
             if (!MECHANICS.contains(key)) unsupported(mechanics, key, context + ".mechanics");
         }
@@ -209,7 +348,18 @@ public final class NexoConverter {
             if (!glyph.contains("chat.permission")) glyph.set("chat.permission",
                     settings.getString("Glyphs.default_permission", "nexo.glyphs.<glyphid>").replace("<glyphid>", id));
             if (glyph.isInt("char")) glyph.set("char", String.valueOf((char) glyph.getInt("char")));
-            for (String key : List.of("animated", "animation", "reference")) unsupported(glyph, key, context + " / " + id);
+            if (glyph.isString("reference")) {
+                String source = glyph.getString("reference");
+                glyph.set("reference", null);
+                glyph.set("reference.glyph", source);
+                rename(glyph, "index", "reference.index");
+            }
+            if (glyph.contains("gif")) {
+                warn(context + " / " + id, "GIF glyph needs a PNG sprite sheet and animation settings. Skipped.");
+                yaml.set(id, null);
+                continue;
+            }
+            unsupported(glyph, "animated", context + " / " + id);
         }
     }
 
@@ -222,11 +372,14 @@ public final class NexoConverter {
         if (hitbox != null) {
             barrier = hitbox.get("barrier", hitbox.get("barriers"));
             interactions = hitbox.get("interaction", hitbox.get("interactions"));
+            Object shulkers = hitbox.get("shulker", hitbox.get("shulkers"));
+            if (shulkers != null && !furniture.contains("shulkers"))
+                furniture.set("shulkers", convertShulkers(shulkers, context));
             Object ghasts = hitbox.get("ghast", hitbox.get("ghasts"));
             if (ghasts != null && !furniture.contains("ghasts"))
                 furniture.set("ghasts", convertGhasts(ghasts, context));
             for (String key : hitbox.getKeys(false)) {
-                if (!Set.of("barrier", "barriers", "interaction", "interactions", "ghast", "ghasts").contains(key))
+                if (!Set.of("barrier", "barriers", "interaction", "interactions", "ghast", "ghasts", "shulker", "shulkers").contains(key))
                     warn(context + ".hitbox." + key, "unsupported hitbox setting was skipped");
             }
         } else if (furniture.contains("hitbox")) barrier = furniture.get("hitbox");
@@ -244,7 +397,31 @@ public final class NexoConverter {
         // An empty list would replace interaction hitboxes inherited from a template.
         if (interactions != null && !furniture.contains("hitboxes")) furniture.set("hitboxes", strings(interactions));
         furniture.set("hitbox", null);
-        for (String key : List.of("seats", "lights")) {
+        if (furniture.isString("seat")) rename(furniture, "seat", "seats");
+        ConfigurationSection placements = furniture.getConfigurationSection("placements");
+        if (placements != null) {
+            for (String key : placements.getKeys(true)) {
+                if (!placements.isConfigurationSection(key) && !key.endsWith(".item_model"))
+                    warn(context + ".placements." + key, "only placement item models are supported");
+            }
+        }
+        rename(furniture, "bed", "beds");
+        rename(furniture, "text_entity.tracking_rotation", "text_entity.billboard");
+        for (Map<?, ?> text : furniture.getMapList("text_entities")) {
+            if (text.containsKey("tracking_rotation")) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> values = (Map<String, Object>) text;
+                values.putIfAbsent("billboard", values.remove("tracking_rotation"));
+            }
+        }
+        ConfigurationSection lights = furniture.getConfigurationSection("lights");
+        if (lights != null) {
+            Object entries = lights.get("lights", lights.get("light"));
+            furniture.set("lights", entries == null ? null : convertLights(entries, context));
+            for (String key : lights.getKeys(false))
+                if (!Set.of("light", "lights").contains(key)) warn(context + ".lights." + key, "review light behavior manually");
+        }
+        for (String key : List.of("seats", "lights", "beds")) {
             if (furniture.isString(key)) furniture.set(key, List.of(furniture.getString(key)));
         }
         ConfigurationSection breakable = furniture.getConfigurationSection("breakable");
@@ -253,8 +430,52 @@ public final class NexoConverter {
             warn(context + ".breakable", "only hardness is mapped; check tool and breaking behavior");
             furniture.set("breakable", true);
         }
-        for (String key : List.of("beds", "states", "waterloggable", "item_model", "preview_placement", "clickActions"))
+        for (String key : List.of("states", "waterloggable", "item_model", "preview_placement", "clickActions"))
             unsupported(furniture, key, context + ".furniture");
+    }
+
+    private List<String> convertLights(Object entries, String context) {
+        List<String> result = new ArrayList<>();
+        for (String entry : strings(entries)) {
+            String[] parts = entry.trim().split("\\s+");
+            try {
+                boolean levelOnly = parts.length == 1 && parts[0].matches("[0-9]+");
+                int level = levelOnly ? Integer.parseInt(parts[0]) : parts.length == 1 ? 15 : Integer.parseInt(parts[1]);
+                if (level < 0 || level > 15 || parts.length > 2) throw new IllegalArgumentException();
+                for (var point : barriers(levelOnly ? "origin" : parts[0]))
+                    result.add(point.get("x") + "," + point.get("y") + "," + point.get("z") + " " + level);
+            } catch (IllegalArgumentException exception) {
+                warn(context + ".lights", "invalid light expression was skipped");
+            }
+        }
+        return result;
+    }
+
+    private List<String> convertShulkers(Object entries, String context) {
+        List<String> result = new ArrayList<>();
+        for (String entry : strings(entries)) {
+            String[] parts = entry.trim().split("\\s+");
+            try {
+                String[] coordinates = parts[0].split(",", -1);
+                if (coordinates.length != 3 || parts.length < 2 || parts.length > 5) throw new IllegalArgumentException();
+                for (String coordinate : coordinates)
+                    if (!Double.isFinite(Double.parseDouble(coordinate))) throw new IllegalArgumentException();
+                double scale = Double.parseDouble(parts[1]);
+                double length = parts.length > 2 ? Double.parseDouble(parts[2]) : 1;
+                if (!(scale >= 0.0625 && scale <= 3 && length >= 1 && length <= 2)) throw new IllegalArgumentException();
+                String direction = parts.length > 3 ? parts[3].toUpperCase(Locale.ROOT) : "UP";
+                if (direction.equals("TRUE") || direction.equals("FALSE")) direction = "UP";
+                if (!Set.of("UP", "DOWN", "NORTH", "SOUTH", "EAST", "WEST").contains(direction))
+                    throw new IllegalArgumentException();
+                if (Boolean.parseBoolean(parts[parts.length - 1]))
+                    warn(context + ".hitbox.shulker", "debug visibility was skipped");
+                long peek = Math.round((length - 1) * 100);
+                result.add(parts[0] + " " + scale + " " + peek + " " + direction);
+            } catch (IllegalArgumentException exception) {
+                warn(context + ".hitbox.shulker", "invalid shulker hitbox was skipped");
+            }
+        }
+        return result;
     }
 
     private List<String> convertGhasts(Object value, String context) {
@@ -334,8 +555,8 @@ public final class NexoConverter {
 
     private void convertArmor(ConfigurationSection item, ConfigurationSection armor, String context) throws IOException {
         for (String key : armor.getKeys(false)) {
-            if (!Set.of("id", "layer1", "layer2").contains(key))
-                warn(context + ".CustomArmor." + key, "only humanoid armor layers are converted; setting was skipped");
+            if (!key.equals("id") && !ARMOR_LAYERS.containsKey(key))
+                warn(context + ".CustomArmor." + key, "unsupported equipment layer was skipped");
         }
         String id = armor.getString("id");
         if (id == null || !id.matches("[a-z0-9/._-]+") || List.of(id.split("/")).contains("..") || List.of(id.split("/")).contains(".")) {
@@ -344,23 +565,34 @@ public final class NexoConverter {
             return;
         }
         String material = item.getString("material", "").toUpperCase(Locale.ROOT);
-        String slot = material.endsWith("HELMET") ? "HEAD" : material.endsWith("CHESTPLATE") ? "CHEST"
+        String slot = material.endsWith("HELMET") ? "HEAD" : (material.endsWith("CHESTPLATE") || material.equals("ELYTRA")) ? "CHEST"
                 : material.endsWith("LEGGINGS") ? "LEGS" : material.endsWith("BOOTS") ? "FEET" : null;
+        List<String> entities = new ArrayList<>();
+        if (armor.contains("wolf_armor")) entities.add("wolf");
+        if (armor.contains("horse_armor")) entities.add("horse");
+        if (armor.contains("llama_armor")) entities.addAll(List.of("llama", "trader_llama"));
+        if (armor.contains("nautilus_armor")) entities.addAll(List.of("nautilus", "zombie_nautilus"));
+        if (!entities.isEmpty() && slot == null) {
+            slot = "BODY";
+            if (!item.contains("components.equippable.allowed_entity_types") && !item.contains("components.equippable.allowed_entities"))
+                item.set("components.equippable.allowed_entity_types", entities);
+        }
         if (!item.contains("components.equippable.slot") && slot != null) item.set("components.equippable.slot", slot);
         if (!item.contains("components.equippable.slot")) warn(context + ".CustomArmor", "set an equippable slot for this material");
         if (!item.contains("components.equippable.model")) item.set("components.equippable.model", "nexo:" + id);
         Path target = safeTarget(Path.of("pack/assets/nexo/equipment/" + id + ".json"));
         JsonObject equipment = Files.exists(target) ? JsonParser.parseString(Files.readString(target)).getAsJsonObject() : new JsonObject();
         JsonObject layers = equipment.has("layers") ? equipment.getAsJsonObject("layers") : new JsonObject();
-        for (int layer = 1; layer <= 2; layer++) {
-            String texture = armor.getString("layer" + layer);
+        for (String layer : armor.getKeys(false)) {
+            String type = ARMOR_LAYERS.get(layer);
+            if (type == null) continue;
+            String texture = armor.getString(layer);
             if (texture == null) continue;
             texture = stripPng(texture);
             String[] key = texture.contains(":") ? texture.split(":", 2) : new String[]{"minecraft", texture};
             Path source = safeTarget(Path.of("pack/assets/" + key[0] + "/textures/" + key[1] + ".png"));
-            String type = layer == 1 ? "humanoid" : "humanoid_leggings";
             if (!Files.isRegularFile(source)) {
-                warn(context + ".CustomArmor.layer" + layer, "armor texture is missing; supply the equipment texture manually");
+                warn(context + ".CustomArmor." + layer, "armor texture is missing; supply the equipment texture manually");
                 continue;
             }
             Path destination = safeTarget(Path.of("pack/assets/nexo/textures/entity/equipment/" + type + "/" + id + ".png"));
@@ -370,7 +602,7 @@ public final class NexoConverter {
             // Supplied equipment assets win; only fill in what is missing or identical.
             if ((layers.has(type) && !layers.get(type).equals(generated)) || differs(source, destination)
                     || (Files.isRegularFile(metadata) && differs(metadata, destinationMetadata))) {
-                warn(context + ".CustomArmor.layer" + layer, "conflicts with supplied equipment assets; kept the supplied files, review them manually");
+                warn(context + ".CustomArmor." + layer, "conflicts with supplied equipment assets; kept the supplied files, review them manually");
                 continue;
             }
             Files.createDirectories(destination.getParent());
@@ -515,7 +747,9 @@ public final class NexoConverter {
     private void writeYaml(Path relative, YamlConfiguration yaml) throws IOException {
         Path target = safeTarget(relative);
         Files.createDirectories(target.getParent());
-        yaml.save(target.toFile());
+        String content = yaml.saveToString();
+        if (relative.startsWith("recipes")) content = RecipeMigration.migrateYaml(content, relative.toString());
+        Files.writeString(target, content);
     }
     private static void rejectLinks(Path path) throws IOException {
         for (Path parent = path; parent != null; parent = parent.getParent())
@@ -530,7 +764,7 @@ public final class NexoConverter {
         return "Nexo conversion\n\nThe source and live Oraxen setup were not changed.\n"
                 + "Back up Oraxen, then merge the output folders and YAML settings into its data folder.\n"
                 + "Review conflicts before replacing existing files. Reload Oraxen and rebuild the pack after importing.\n"
-                + "Namespaces and asset paths are preserved. Existing placed Nexo furniture and player items are not migrated.\n"
+                + "Existing world blocks, furniture and player items are not migrated.\n"
                 + "Nexo permissions, commands and PlaceholderAPI placeholders in text may need manual updates.\n"
                 + "Upload hosting and unsupported settings need manual configuration.\n\n"
                 + (warnings.isEmpty() ? "No conversion warnings.\n" : String.join("\n", warnings) + "\n");
