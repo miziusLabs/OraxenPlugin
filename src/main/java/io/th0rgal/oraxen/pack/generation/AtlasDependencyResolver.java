@@ -129,11 +129,18 @@ public final class AtlasDependencyResolver {
             @NotNull Set<String> malformedPaths,
             boolean splitItemAtlas
     ) {
-        Map<String, ParsedModel> modelsByKey = new LinkedHashMap<>();
+        return resolve(files, explicitItemLayerTextures, malformedPaths, splitItemAtlas, null);
+    }
+
+    AtlasResolutionResult resolve(Collection<VirtualFile> files, Set<TextureRef> explicitItemLayerTextures,
+                                  Set<String> malformedPaths, boolean splitItemAtlas,
+                                  @Nullable Map<String, ParsedModel> verifiedModels) {
+        Map<String, ParsedModel> modelsByKey = verifiedModels != null ? verifiedModels : new LinkedHashMap<>();
         Set<TextureRef> allPackTextures = new LinkedHashSet<>();
         Set<TextureRef> excludedDirPackTextures = new LinkedHashSet<>();
         Set<TextureRef> fontTextures = new LinkedHashSet<>();
-        indexPackAssets(files, malformedPaths, modelsByKey, allPackTextures, excludedDirPackTextures, fontTextures);
+        indexPackAssets(files, malformedPaths, verifiedModels == null ? modelsByKey : null,
+                allPackTextures, excludedDirPackTextures, fontTextures);
 
         Set<TextureRef> usedBy2DModels = new LinkedHashSet<>(explicitItemLayerTextures);
         for (TextureRef explicit : explicitItemLayerTextures) {
@@ -182,7 +189,7 @@ public final class AtlasDependencyResolver {
     private void indexPackAssets(
             @NotNull Collection<VirtualFile> files,
             @NotNull Set<String> malformedPaths,
-            @NotNull Map<String, ParsedModel> modelsByKey,
+            @Nullable Map<String, ParsedModel> modelsByKey,
             @NotNull Set<TextureRef> allPackTextures,
             @NotNull Set<TextureRef> excludedDirPackTextures,
             @NotNull Set<TextureRef> fontTextures
@@ -203,7 +210,7 @@ public final class AtlasDependencyResolver {
                 if (fontJson != null) {
                     collectFontTextures(fontJson, fontTextures);
                 }
-            } else if (isModelFile(path)) {
+            } else if (modelsByKey != null && isModelFile(path)) {
                 String modelKey = modelKeyFromPackPath(path);
                 JsonObject modelJson = readJsonObjectNonDestructive(file);
                 if (modelKey != null && modelJson != null) {
@@ -372,7 +379,12 @@ public final class AtlasDependencyResolver {
         return current;
     }
 
-    private static @NotNull ParsedModel parseModel(@NotNull String modelKey, @NotNull JsonObject json) {
+    // Since 26.1 a model texture can also specify rendering options alongside its sprite.
+    static @Nullable JsonElement textureSprite(JsonElement texture) {
+        return texture instanceof JsonObject options ? options.get("sprite") : texture;
+    }
+
+    static @NotNull ParsedModel parseModel(@NotNull String modelKey, @NotNull JsonObject json) {
         String parent = json.has("parent") && json.get("parent").isJsonPrimitive()
                 ? json.get("parent").getAsString()
                 : null;
@@ -383,7 +395,7 @@ public final class AtlasDependencyResolver {
         if (json.has("textures") && json.get("textures").isJsonObject()) {
             JsonObject texObj = json.getAsJsonObject("textures");
             for (Map.Entry<String, JsonElement> entry : texObj.entrySet()) {
-                JsonElement val = entry.getValue();
+                JsonElement val = textureSprite(entry.getValue());
                 if (val != null && val.isJsonPrimitive() && val.getAsJsonPrimitive().isString()) {
                     rawTextures.put(entry.getKey(), val.getAsString());
                 }

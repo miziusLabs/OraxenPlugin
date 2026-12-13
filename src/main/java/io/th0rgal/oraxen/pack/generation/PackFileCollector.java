@@ -8,24 +8,16 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
-import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.VirtualFile;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.bukkit.Material;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
 
-/**
- * Collects files from the pack folder into VirtualFile objects and provides
- * static pack verification utilities.
- * Extracted from ResourcePack to reduce class size.
- */
+/** Collects files from the pack folder into VirtualFile objects. */
 class PackFileCollector {
 
     private final File packFolder;
@@ -83,187 +75,6 @@ class PackFileCollector {
             return true;
 
         return false;
-    }
-
-    static Map<String, Set<String>> verifyPackFormatting(List<VirtualFile> output) {
-        if (Settings.DEBUG.toBool()) Logs.logInfo("Verifying formatting for textures and models...");
-        Map<String, List<VirtualFile>> textures = new LinkedHashMap<>();
-        Map<String, Set<String>> texturePaths = new LinkedHashMap<>();
-        Map<String, Set<String>> mcmeta = new LinkedHashMap<>();
-        Map<String, List<VirtualFile>> models = new LinkedHashMap<>();
-        Map<String, Set<String>> malformedFiles = new LinkedHashMap<>();
-        Set<String> reportedTextures = new HashSet<>();
-        for (VirtualFile virtualFile : output) {
-            PackPipeline.AssetPath assetPath = PackPipeline.splitAssetPath(virtualFile.getPath());
-            if (assetPath == null) continue;
-            String path = assetPath.path();
-            if (path.matches("assets/.*/models/.*\\.json"))
-                models.computeIfAbsent(assetPath.prefix(), ignored -> new ArrayList<>()).add(virtualFile);
-            else if (path.matches("assets/.*/textures/.*\\.png\\.mcmeta"))
-                mcmeta.computeIfAbsent(assetPath.prefix(), ignored -> new HashSet<>()).add(path);
-            else if (path.matches("assets/.*/textures/.*\\.png")) {
-                textures.computeIfAbsent(assetPath.prefix(), ignored -> new ArrayList<>()).add(virtualFile);
-                texturePaths.computeIfAbsent(assetPath.prefix(), ignored -> new HashSet<>()).add(path);
-            }
-        }
-
-        if (models.isEmpty() && !textures.isEmpty())
-            return Collections.emptyMap();
-
-        for (Map.Entry<String, List<VirtualFile>> layer : models.entrySet()) {
-            for (VirtualFile model : layer.getValue()) {
-                PackPipeline.AssetPath assetPath = PackPipeline.splitAssetPath(model.getPath());
-                String path = assetPath.path();
-                if (!path.matches("[a-z0-9/._-]+")) {
-                    Logs.logWarning("Found invalid model at <blue>" + model.getPath());
-                    Logs.logError("Model-paths must only contain characters [a-z0-9/._-]");
-                    addMalformed(malformedFiles, assetPath, path);
-                }
-
-                String content;
-                try {
-                    InputStream inputStream = model.getInputStream();
-                    if (inputStream == null) {
-                        content = "";
-                    } else {
-                        byte[] data;
-                        try (inputStream) {
-                            data = inputStream.readAllBytes();
-                        }
-                        // Important: restore stream for later zip writing
-                        model.setInputStream(new ByteArrayInputStream(data));
-                        content = new String(data, StandardCharsets.UTF_8);
-                    }
-                } catch (Exception e) {
-                    content = "";
-                }
-
-                if (!content.isEmpty()) {
-                    JsonObject jsonModel;
-                    try {
-                        jsonModel = JsonParser.parseString(content).getAsJsonObject();
-                    } catch (JsonSyntaxException e) {
-                        Logs.logError("Found malformed json at <red>" + model.getPath() + "</red>");
-                        Logs.logWarning("Skipping a resource pack model that could not be processed.");
-                        Logs.debug(e);
-                        addMalformed(malformedFiles, assetPath, path);
-                        continue;
-                    }
-                    if (jsonModel.has("textures")) {
-                        for (JsonElement element : jsonModel.getAsJsonObject("textures").entrySet().stream()
-                                .map(Map.Entry::getValue).toList()) {
-                            // Overlay snapshots repeat base models, so report each texture problem once.
-                            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
-                                if (reportedTextures.add(path + " " + element))
-                                    Logs.logWarning("Found invalid texture-path inside model-file <blue>"
-                                            + model.getPath() + "</blue>: " + element);
-                                addMalformed(malformedFiles, assetPath, path);
-                                continue;
-                            }
-
-                            String jsonTexture = element.getAsString();
-                            if (isMissingTexture(jsonTexture,
-                                    texturePaths.getOrDefault(layer.getKey(), Collections.emptySet()))) {
-                                if (reportedTextures.add(path + " " + element)) {
-                                    Logs.logWarning("Found invalid texture-path inside model-file <blue>"
-                                            + model.getPath() + "</blue>: " + jsonTexture);
-                                    Logs.logWarning("Verify that you have a texture in said path.", true);
-                                }
-                                addMalformed(malformedFiles, assetPath, path);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for (Map.Entry<String, List<VirtualFile>> layer : textures.entrySet()) {
-            for (VirtualFile texture : layer.getValue()) {
-                PackPipeline.AssetPath assetPath = PackPipeline.splitAssetPath(texture.getPath());
-                String path = assetPath.path();
-                if (!path.matches("[a-z0-9/._-]+")) {
-                    Logs.logWarning("Found invalid texture at <blue>" + texture.getPath());
-                    Logs.logError("Texture-paths must only contain characters [a-z0-9/._-]");
-                    addMalformed(malformedFiles, assetPath, path);
-                }
-                if (!path.matches(".*_layer_.*\\.png")) {
-                    if (mcmeta.getOrDefault(layer.getKey(), Collections.emptySet()).contains(path + ".mcmeta"))
-                        continue;
-                    try {
-                        InputStream inputStream = texture.getInputStream();
-                        if (inputStream == null) {
-                            Logs.logWarning("Found unreadable texture at <blue>" + texture.getPath() + "</blue>");
-                            addMalformed(malformedFiles, assetPath, path);
-                            continue;
-                        }
-
-                        byte[] data;
-                        try (inputStream) {
-                            data = inputStream.readAllBytes();
-                        }
-                        // Important: restore stream for later zip writing
-                        texture.setInputStream(new ByteArrayInputStream(data));
-
-                        // ImageIO.read returns null if there is no suitable reader
-                        BufferedImage image = ImageIO.read(new ByteArrayInputStream(data));
-                        if (image == null) {
-                            Logs.logWarning("Found unreadable texture at <blue>" + texture.getPath() + "</blue>");
-                            Logs.logWarning("Image format may be corrupt or unsupported by ImageIO.", true);
-                            addMalformed(malformedFiles, assetPath, path);
-                            continue;
-                        }
-                    } catch (Exception e) {
-                        // Be resilient when validating packs: bad files should not crash pack
-                        // generation
-                        Logs.logWarning("Failed to validate texture <blue>" + texture.getPath() + "</blue>");
-                        if (Settings.DEBUG.toBool()) {
-                            Logs.logWarning("Skipping a resource pack texture that could not be processed.");
-                            Logs.debug(e);
-                        }
-                        addMalformed(malformedFiles, assetPath, path);
-                    }
-                }
-            }
-        }
-
-        if (!malformedFiles.isEmpty()) {
-            Logs.logError("Pack contains malformed texture(s) and/or model(s)");
-            Logs.logError("These need to be fixed, otherwise the resourcepack will be broken");
-        } else
-            Logs.logSuccess("No broken models or textures were found in the resourcepack");
-
-        return malformedFiles;
-    }
-
-    private static void addMalformed(Map<String, Set<String>> malformedFiles,
-                                     PackPipeline.AssetPath assetPath, String path) {
-        malformedFiles.computeIfAbsent(assetPath.prefix(), ignored -> new HashSet<>()).add(path);
-    }
-
-    static String modelPathToPackPath(String modelPath) {
-        int separator = modelPath.indexOf(':');
-        String namespace = separator < 0 ? "minecraft" : modelPath.substring(0, separator);
-        String texturePath = separator < 0 ? modelPath : modelPath.substring(separator + 1);
-        texturePath = texturePath.endsWith(".png") ? texturePath : texturePath + ".png";
-        return "assets/" + namespace + "/textures/" + texturePath;
-    }
-
-    private static boolean isMissingTexture(String reference, Set<String> texturePaths) {
-        if (reference.startsWith("#")) return false;
-
-        int separator = reference.indexOf(':');
-        String namespace = separator < 0 ? "minecraft" : reference.substring(0, separator);
-        String path = separator < 0 ? reference : reference.substring(separator + 1);
-        if (!namespace.matches("[a-z0-9_.-]+") || !path.matches("[a-z0-9/._-]+")) return true;
-        if (texturePaths.contains(modelPathToPackPath(reference))) return false;
-
-        // Vanilla textures are supplied by the client, but custom namespaces must exist in the pack.
-        if (!namespace.equals("minecraft")) return true;
-        if (path.startsWith("item/") || path.startsWith("block/") || path.startsWith("entity/")) return false;
-        String name = path.substring(path.lastIndexOf('/') + 1);
-        int extension = name.lastIndexOf('.');
-        if (extension >= 0) name = name.substring(0, extension);
-        return Material.matchMaterial(name.toUpperCase(Locale.ROOT)) == null;
     }
 
     private void readFileToVirtuals(final Collection<VirtualFile> output, File file, String newFolder) {

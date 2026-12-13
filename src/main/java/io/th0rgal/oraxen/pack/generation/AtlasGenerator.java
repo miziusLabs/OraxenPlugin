@@ -47,6 +47,12 @@ public class AtlasGenerator {
             @NotNull Set<String> malformedTextures,
             boolean includeSplitItemAtlas
     ) {
+        generateAtlasFiles(output, malformedTextures, includeSplitItemAtlas, null);
+    }
+
+    static void generateAtlasFiles(List<VirtualFile> output, Set<String> malformedTextures,
+                                   boolean includeSplitItemAtlas,
+                                   @Nullable Map<String, AtlasDependencyResolver.ParsedModel> verifiedModels) {
         boolean debug = isDebugEnabled();
         boolean excludeMalformed = isExcludeMalformedEnabled();
         String generationType = getAtlasGenerationType();
@@ -74,7 +80,8 @@ public class AtlasGenerator {
                 output,
                 explicitItemTextures,
                 effectiveMalformed,
-                includeSplitItemAtlas
+                includeSplitItemAtlas,
+                verifiedModels
         );
 
         JsonObject blocksAtlas = buildAtlasJson(

@@ -620,19 +620,21 @@ public class ResourcePack {
     private void postProcessOutputAsyncSafe(List<VirtualFile> output, File modelEngineFolder) {
         mergeUploadedPacks(output, modelEngineFolder);
         JsonObject globalLang = loadGlobalLang();
-        PackPipeline.processSnapshots(output, snapshot -> convertGlobalLang(snapshot, globalLang));
-        Map<String, Set<String>> malformedFilesByLayer = Settings.VERIFY_PACK_FILES.toBool()
-                ? PackFileCollector.verifyPackFormatting(output)
-                : Collections.emptyMap();
-        PackPipeline.processSnapshots(output, (prefix, snapshot) ->
-                postProcessSnapshotAsyncSafe(snapshot, malformedFilesByLayer.getOrDefault(prefix, Collections.emptySet())));
+        PackValidator.Report report = Settings.VERIFY_PACK_FILES.toBool() ? new PackValidator.Report() : null;
+        PackPipeline.processSnapshots(output, (prefix, snapshot) -> {
+            convertGlobalLang(snapshot, globalLang);
+            postProcessSnapshotAsyncSafe(snapshot, report == null ? null : report.check(prefix, snapshot));
+        });
+        if (report != null) report.log();
     }
 
-    private void postProcessSnapshotAsyncSafe(List<VirtualFile> output, Set<String> malformedTextures) {
+    private void postProcessSnapshotAsyncSafe(List<VirtualFile> output, PackValidator validation) {
         if (Settings.GENERATE_ATLAS_FILE.toBool()) {
             boolean includeSplitItemAtlas = multiVersionResolved
                     || PlatformCapabilities.supportsSplitItemAtlas(PlatformCapabilities.currentVersion());
-            AtlasGenerator.generateAtlasFiles(output, malformedTextures, includeSplitItemAtlas);
+            AtlasGenerator.generateAtlasFiles(output,
+                    validation == null ? Set.of() : validation.malformedTextures(), includeSplitItemAtlas,
+                    validation == null ? null : validation.models());
         }
 
         if (Settings.MERGE_DUPLICATE_FONTS.toBool())
