@@ -152,16 +152,8 @@ public class ConfigsManager {
         sound = validate(tempManager, "sounds.yml", defaultSound);
         migrateSoundConfigIfNeeded();
         paintings = validate(tempManager, "paintings.yml", defaultPaintings);
-        File languagesFolder = new File(plugin.getDataFolder(), "languages");
-        languagesFolder.mkdir();
-        migrateLegacyDiscordInvite(languagesFolder);
-        String languageFile = "languages/" + settings.getString(Settings.PLUGIN_LANGUAGE.getPath()) + ".yml";
-        if (!new File(plugin.getDataFolder(), languageFile).exists()
-                && plugin.getClass().getClassLoader().getResource(languageFile) == null) {
-            Logs.logWarning("Language file " + languageFile + " does not exist, using languages/english.yml instead.");
-            languageFile = "languages/english.yml";
-        }
-        language = validate(tempManager, languageFile, defaultLanguage);
+        language = LanguageConfig.load(new File(plugin.getDataFolder(), "languages"),
+                settings.getString(Settings.PLUGIN_LANGUAGE.getPath(), "english"), defaultLanguage);
 
         // check itemsFolder
         itemsFolder = new File(plugin.getDataFolder(), "items");
@@ -189,29 +181,6 @@ public class ConfigsManager {
                 tempManager.extractConfigsInFolder("schematics", "schem");
         }
 
-    }
-
-    /**
-     * Replaces the outdated Discord invite in existing language files. Config validation only
-     * fills in missing keys, so servers that generated their language files before the invite
-     * changed kept pointing users at the dead link. Runs on every start but only rewrites files
-     * that still contain the old invite, making it a one-time migration per file.
-     */
-    private void migrateLegacyDiscordInvite(File languagesFolder) {
-        File[] languageFiles = languagesFolder.listFiles((dir, name) -> name.endsWith(".yml"));
-        if (languageFiles == null) return;
-        for (File languageFile : languageFiles) {
-            try {
-                String content = java.nio.file.Files.readString(languageFile.toPath());
-                if (!content.contains(LEGACY_DISCORD_INVITE)) continue;
-                java.nio.file.Files.writeString(languageFile.toPath(),
-                        content.replace(LEGACY_DISCORD_INVITE, CURRENT_DISCORD_INVITE));
-                Logs.logSuccess("Updated outdated Discord invite in languages/" + languageFile.getName());
-            } catch (IOException e) {
-                Logs.logError("Failed to update Discord invite in languages/" + languageFile.getName());
-                Logs.debug(e);
-            }
-        }
     }
 
     private void migrateRemovedTextEffectsConfig() {
@@ -306,36 +275,16 @@ public class ConfigsManager {
         for (String key : defaultConfiguration.getKeys(true)) {
             if (!skippedYamlKeys.stream().filter(key::startsWith).toList().isEmpty())
                 continue;
-            Object currentValue = configuration.get(key);
-            if (currentValue == null) {
+            if (configuration.get(key) == null) {
                 updated = true;
                 Message.UPDATING_CONFIG.log(AdventureUtils.tagResolver("option", key));
                 if (configName.equals("settings.yml"))
                     YamlCommentCopier.setWithComments(configuration, defaultConfiguration, key, defaultSettingsYaml);
                 else
                     configuration.set(key, defaultConfiguration.get(key));
-                continue;
             }
-            updated |= migrateLanguagePlaceholders(configName, configuration, defaultConfiguration, key, currentValue);
         }
         return updated;
-    }
-
-    // Migrate language values that lost a required placeholder in older installs.
-    private boolean migrateLanguagePlaceholders(String configName, YamlConfiguration configuration,
-            YamlConfiguration defaultConfiguration, String key, Object currentValue) {
-        if (!configName.startsWith("languages/")
-                || !(currentValue instanceof String currentString)
-                || !(defaultConfiguration.get(key) instanceof String defaultString))
-            return false;
-        for (String placeholder : REQUIRED_LANG_PLACEHOLDERS.getOrDefault(key, List.of())) {
-            if (defaultString.contains(placeholder) && !currentString.contains(placeholder)) {
-                Message.UPDATING_CONFIG.log(AdventureUtils.tagResolver("option", key));
-                configuration.set(key, defaultString);
-                return true;
-            }
-        }
-        return false;
     }
 
     private boolean removeObsoleteKeys(YamlConfiguration configuration) {
@@ -357,18 +306,6 @@ public class ConfigsManager {
     private final List<String> removedYamlKeys = List.of(
             "armorpotioneffects",
             "ConfigsTools.error_item.injectID");
-
-    // Keys in user language files that must be re-migrated if they're missing a
-    // placeholder that the bundled default provides. Without this, servers
-    // upgrading would keep the old reload string and the placeholder would render as nothing.
-    private static final Map<String, List<String>> REQUIRED_LANG_PLACEHOLDERS = Map.of(
-            "general.reload", List.of("<reloaded>")
-    );
-
-    // The expired Discord invite that shipped in the introduction guide of older language files
-    // and its current replacement. Used by migrateLegacyDiscordInvite.
-    private static final String LEGACY_DISCORD_INVITE = "discord.gg/9EehAG54aU";
-    private static final String CURRENT_DISCORD_INVITE = "discord.gg/N7AJFJTgBS";
 
     /**
      * Holds parsing state for glyph configuration processing.

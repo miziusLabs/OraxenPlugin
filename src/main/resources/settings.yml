@@ -1,7 +1,9 @@
 debug: false
 
 general:
-  language: "english" # Valid options: "czech", "english", "french", "german", "jpn_JP", "korean", "ru-RU", "zh-CN", and "zh-TW".
+  # Bundled languages: czech, english, french, german, jpn_JP, korean, pt-BR, ru-RU, zh-CN, zh-TW.
+  # Create languages/<language>.yml with only the messages you want to override.
+  language: "english"
 
   update-checker:
     enabled: true # Check for updates.

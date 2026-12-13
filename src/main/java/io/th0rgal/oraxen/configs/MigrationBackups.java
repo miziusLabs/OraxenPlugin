@@ -20,8 +20,7 @@ public final class MigrationBackups {
             return false;
 
         try {
-            Path destination = uniqueMigratedPath(dataFolder.toPath(), file.toPath());
-            Files.createDirectories(destination.getParent());
+            Path destination = prepareMigratedPath(dataFolder.toPath(), file.toPath());
             Files.move(file.toPath(), destination);
             Logs.logSuccess("Moved migrated config <blue>"
                     + dataFolder.toPath().relativize(file.toPath()).toString().replace('\\', '/')
@@ -36,7 +35,7 @@ public final class MigrationBackups {
     }
 
     @NotNull
-    private static Path uniqueMigratedPath(@NotNull Path dataFolder, @NotNull Path source) {
+    static Path prepareMigratedPath(@NotNull Path dataFolder, @NotNull Path source) throws IOException {
         Path relativeSource;
         try {
             relativeSource = dataFolder.relativize(source);
@@ -45,6 +44,7 @@ public final class MigrationBackups {
         }
 
         Path requested = dataFolder.resolve(MIGRATED_FOLDER).resolve(relativeSource);
+        Files.createDirectories(requested.getParent());
         if (!Files.exists(requested))
             return requested;
 
