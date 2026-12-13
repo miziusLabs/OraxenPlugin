@@ -104,7 +104,7 @@ pack:
       type: "SPRITE" # Valid options: "SPRITE" and "DIRECTORY".
       exclude-malformed-from-atlas: true # Exclude malformed textures from the atlas.
 
-  verification: true # Check item definitions, models and textures for invalid files and missing references.
+  verification: true # Check textures and models for valid resource pack formatting.
   excluded-file-extensions: [] # File extensions excluded from the final ZIP.
   compression: BEST_COMPRESSION # See Deflater.class.
 
