@@ -93,6 +93,17 @@ public class ConfigsManager {
         return settings != null ? settings : defaultSettings;
     }
 
+    public void saveSetting(String path, Object value) throws IOException {
+        if (settings.getBoolean("general.auto-update.settings", true)) {
+            SettingsFiles.save(settings, getSettingsFile());
+        } else {
+            // An explicit command may change one setting without persisting in-memory migrations.
+            YamlConfiguration disk = SettingsFiles.read(getSettingsFile());
+            disk.set(path, value);
+            SettingsFiles.save(disk, getSettingsFile());
+        }
+    }
+
     public File getSettingsFile() {
         return new File(plugin.getDataFolder(), "settings.yml");
     }
@@ -144,7 +155,7 @@ public class ConfigsManager {
         migrateRemovedTextEffectsConfig();
         mechanics = validate(tempManager, "mechanics.yml", defaultMechanics);
         migrateLegacyBlockMechanics();
-        settings = validate(tempManager, "settings.yml", defaultSettings);
+        settings = loadSettings(tempManager.extractConfiguration("settings.yml"));
         Settings.invalidateCache();
         font = validate(tempManager, "font.yml", defaultFont);
         hud = validate(tempManager, "hud.yml", defaultHud);
@@ -277,14 +288,30 @@ public class ConfigsManager {
         }
     }
 
+    private YamlConfiguration loadSettings(File file) {
+        try {
+            YamlConfiguration config = SettingsFiles.read(file);
+            String before = config.saveToString();
+            SettingsUpdater.migrateBeforeDefaults(config);
+            SettingsFiles.migrateIntroductionMarker(config, plugin.getDataFolder());
+            SettingsMigration.refreshBundledComments(config, defaultSettings);
+            updateDefaultKeys("settings.yml", config, defaultSettings);
+            removeObsoleteKeys(config);
+            if (config.getBoolean("general.auto-update.settings", true) && !before.equals(config.saveToString()))
+                SettingsFiles.save(config, file);
+            return config;
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not load Oraxen settings", exception);
+        }
+    }
+
     private YamlConfiguration validate(ResourcesManager resourcesManager, String configName,
             YamlConfiguration defaultConfiguration) {
         File configurationFile = resourcesManager.extractConfiguration(configName);
         YamlConfiguration configuration = OraxenYaml.loadConfiguration(configurationFile);
-        boolean updated = configName.equals("settings.yml") && SettingsUpdater.migrateBeforeDefaults(configuration);
         boolean miningConfigMigrated = configName.equals("mechanics.yml")
                 && MiningConfigMigration.migrateFactory(configuration);
-        updated |= miningConfigMigrated;
+        boolean updated = miningConfigMigrated;
         updated |= updateDefaultKeys(configName, configuration, defaultConfiguration);
         updated |= removeObsoleteKeys(configuration);
 
@@ -303,13 +330,16 @@ public class ConfigsManager {
     private boolean updateDefaultKeys(String configName, YamlConfiguration configuration,
             YamlConfiguration defaultConfiguration) {
         boolean updated = false;
+        boolean isSettings = configName.equals("settings.yml");
+        boolean hasReceive = isSettings && configuration.contains("pack.receive");
         for (String key : defaultConfiguration.getKeys(true)) {
-            if (!skippedYamlKeys.stream().filter(key::startsWith).toList().isEmpty())
+            if (isSettings && (key.startsWith("inventory.layout") || (hasReceive && key.startsWith("pack.receive.loaded"))))
                 continue;
             Object currentValue = configuration.get(key);
             if (currentValue == null) {
                 updated = true;
-                Message.UPDATING_CONFIG.log(AdventureUtils.tagResolver("option", key));
+                if (!configName.equals("settings.yml") || configuration.getBoolean("general.auto-update.settings", true))
+                    Message.UPDATING_CONFIG.log(AdventureUtils.tagResolver("option", key));
                 if (configName.equals("settings.yml"))
                     YamlCommentCopier.setWithComments(configuration, defaultConfiguration, key, defaultSettingsYaml);
                 else
@@ -348,11 +378,6 @@ public class ConfigsManager {
             }
         return updated;
     }
-
-    // Skip optional keys and subkeys
-    private final List<String> skippedYamlKeys = List.of(
-            "inventory.layout",
-            "utils.armor-equip-event-bypass");
 
     private final List<String> removedYamlKeys = List.of(
             "armorpotioneffects",
@@ -893,7 +918,7 @@ public class ConfigsManager {
             persistFallbackItemConfig(fallback, itemConfig);
             Settings.invalidateCache();
             try {
-                getSettings().save(getSettingsFile());
+                if (Settings.KEEP_UP_TO_DATE.toBool()) SettingsFiles.save(getSettings(), getSettingsFile());
             } catch (IOException e) {
                 Logs.debug(e);
             }

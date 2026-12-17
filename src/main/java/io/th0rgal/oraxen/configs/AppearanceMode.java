@@ -14,8 +14,7 @@ import java.util.Locale;
  *   <li>{@link #isModelDataFloatEnabled()} — uses {@code custom_model_data.floats[0]} with {@code minecraft:range_dispatch}</li>
  * </ul>
  * <p>
- * Note: {@code model_data_ids} and {@code model_data_float} cannot both be enabled
- * (they write to the same pack file path). If both are enabled, {@code model_data_ids} takes priority.
+ * When both model data modes are enabled, select by ID first and fall back to numeric values.
  * <p>
  * Pre-1.21.4 does not support item definitions, so Oraxen always falls back to legacy
  * predicate overrides + integer CustomModelData regardless of these settings.
@@ -138,21 +137,21 @@ public final class AppearanceMode {
         boolean modelDataFloat = isModelDataFloatEnabled();
 
         if (modelDataIds && modelDataFloat) {
-            Logs.logInfo("Both model_data_ids and model_data_float are enabled. " +
+            Logs.logInfo("Both pack.generation.model-data.ids and pack.generation.model-data.float are enabled. " +
                     "Pack generation will include both dispatch modes for maximum compatibility with external plugins.");
         }
 
         if (!isItemPropertiesEnabled() && !modelDataIds && !modelDataFloat) {
             Logs.logWarning("No appearance system is enabled in settings.yml. " +
                     "Items will not have custom models on 1.21.4+. " +
-                    "Enable at least one of: item_properties, model_data_ids, or model_data_float");
+                    "Enable at least one of: pack.generation.model-definitions, pack.generation.model-data.ids, or pack.generation.model-data.float");
         }
     }
 
     /**
      * For MODEL_DATA_IDS vs MODEL_DATA_FLOAT pack generation.
      * Returns true if we should generate minecraft:select (strings), false for minecraft:range_dispatch (floats).
-     * MODEL_DATA_IDS takes priority if both are enabled.
+     * When both are enabled the select model falls back to range dispatch.
      */
     public static boolean shouldUseSelectForVanillaItemDefs() {
         return isModelDataIdsEnabled();
