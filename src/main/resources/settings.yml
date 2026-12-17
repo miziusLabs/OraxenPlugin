@@ -209,7 +209,7 @@ pack:
         message:
           enabled: false
           type: ACTION_BAR # KICK / CHAT / ACTION_BAR / TITLE. Click and hover require CHAT.
-          content: "<#55ffa4><bold>ResourcePack loaded"
+          content: "<#55ffa4><bold>resource pack loaded"
         commands:
           console: []
           player: []
@@ -220,7 +220,7 @@ pack:
         message:
           enabled: false
           type: ACTION_BAR # KICK / CHAT / ACTION_BAR / TITLE. Click and hover require CHAT.
-          content: "<#55ffa4><bold>ResourcePack accepted"
+          content: "<#55ffa4><bold>resource pack accepted"
         commands:
           console: []
           player: []
@@ -231,7 +231,7 @@ pack:
         message:
           enabled: false
           type: CHAT # KICK / CHAT / ACTION_BAR / TITLE. Click and hover require CHAT.
-          content: "<red>You refused the ResourcePack, but you need it in order to see the new items. Please </red><click:run_command:'/oraxen pack send'><hover:show_text:'<green>Display more information'><green><bold>CLICK HERE</bold></hover></click> <red>or type <bold>/oraxen pack send</bold>."
+          content: "<red>You refused the resource pack, but you need it in order to see the new items. Please </red><click:run_command:'/oraxen pack send'><hover:show_text:'<green>Display more information'><green><bold>CLICK HERE</bold></hover></click> <red>or type <bold>/oraxen pack send</bold>."
         commands:
           console: []
           player: []
@@ -242,7 +242,7 @@ pack:
         message:
           enabled: false
           type: CHAT # KICK / CHAT / ACTION_BAR / TITLE. Click and hover require CHAT.
-          content: "<red>You failed to download the ResourcePack, but you need it in order to see the new items. Please </red><click:run_command:'/oraxen pack send'><hover:show_text:'<red>Loading the resource pack in game can cause lag'><red><bold>CLICK HERE</bold></hover></click> <red>to retry or type <bold>/oraxen pack send</bold>."
+          content: "<red>You failed to download the resource pack, but you need it in order to see the new items. Please </red><click:run_command:'/oraxen pack send'><hover:show_text:'<red>Loading the resource pack in game can cause lag'><red><bold>CLICK HERE</bold></hover></click> <red>to retry or type <bold>/oraxen pack send</bold>."
         commands:
           console: []
           player: []
