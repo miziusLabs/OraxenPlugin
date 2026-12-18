@@ -232,6 +232,7 @@ tasks {
             listOf(
                 "**/*.png",
                 "**/*.ogg",
+                "**/*.gz",
                 "**/models/**",
                 "**/textures/**",
                 "**/font/**.json",
