@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 
 public class BlockEvents {
 
@@ -50,22 +51,34 @@ public class BlockEvents {
     }
 
     public boolean run(Player player, Action clickAction) {
-        return runTrigger(player, Trigger.CLICK, clickAction);
+        return run(player, clickAction, null);
+    }
+
+    public boolean run(Player player, Action clickAction, Consumer<List<String>> appearance) {
+        return runTrigger(player, Trigger.CLICK, clickAction, appearance);
     }
 
     public boolean runBreak(Player player) {
-        return runTrigger(player, Trigger.BREAK, null);
+        return runTrigger(player, Trigger.BREAK, null, null);
     }
 
     public boolean runPlace(Player player) {
-        return runTrigger(player, Trigger.PLACE, null);
+        return runPlace(player, null);
+    }
+
+    public boolean runPlace(Player player, Consumer<List<String>> appearance) {
+        return runTrigger(player, Trigger.PLACE, null, appearance);
     }
 
     public boolean runSit(Player player) {
-        return runTrigger(player, Trigger.SIT, null);
+        return runSit(player, null);
     }
 
-    private boolean runTrigger(Player player, Trigger trigger, Action clickAction) {
+    public boolean runSit(Player player, Consumer<List<String>> appearance) {
+        return runTrigger(player, Trigger.SIT, null, appearance);
+    }
+
+    private boolean runTrigger(Player player, Trigger trigger, Action clickAction, Consumer<List<String>> appearance) {
         if (events.isEmpty()) return false;
         List<BlockEvent> matching = events.stream()
                 .filter(event -> event.trigger() == trigger && (trigger != Trigger.CLICK || event.click().matches(clickAction)))
@@ -73,15 +86,15 @@ public class BlockEvents {
         if (matching.isEmpty()) return false;
 
         if (matching.stream().anyMatch(BlockEvent::hasJavaActions)) {
-            SchedulerUtil.runOnOwningThread(player, () -> runEvents(player, matching));
+            SchedulerUtil.runOnOwningThread(player, () -> runEvents(player, matching, appearance));
         } else {
-            runEvents(player, matching);
+            runEvents(player, matching, appearance);
         }
         return true;
     }
 
-    private static void runEvents(Player player, List<BlockEvent> matching) {
-        for (BlockEvent event : matching) event.run(player);
+    private static void runEvents(Player player, List<BlockEvent> matching, Consumer<List<String>> appearance) {
+        for (BlockEvent event : matching) event.run(player, appearance);
     }
 
     private List<BlockEvent> parseEvents(Object value, String sourceID) {
@@ -135,6 +148,19 @@ public class BlockEvents {
                     cooldown = new TimersFactory(duration.getAsLong());
                 }
             }
+            if (eventPath.equals("furniture.events") && actionMap.containsKey("appearance")) {
+                Object valueOrList = actionMap.get("appearance");
+                List<?> paths = valueOrList instanceof List<?> list ? list : java.util.Collections.singletonList(valueOrList);
+                if (paths.isEmpty() || paths.stream().anyMatch(path -> !(path instanceof String model) || model.isBlank())
+                        || actionMap.containsKey("java") || actionMap.containsKey("command")
+                        || actionMap.containsKey("message") || actionMap.containsKey("legacy")) {
+                    Logs.logWarning("Invalid appearance action in " + sourceID + "; use a model path or a non-empty list of model paths as the only action.");
+                    continue;
+                }
+                List<String> models = paths.stream().map(String.class::cast).map(String::trim).distinct().toList();
+                parsedActions.add(new ConditionalAction(new AppearanceAction(models), conditions, cooldown));
+                continue;
+            }
             if (actionMap.containsKey("java")) {
                 if (actionMap.containsKey("command") || actionMap.containsKey("message") || actionMap.containsKey("legacy")) {
                     Logs.logWarning("Java action in " + eventPath + " of " + sourceID + " cannot be combined with another action type; skipping action.");
@@ -176,7 +202,7 @@ public class BlockEvents {
                 // Migrated clickActions run as one ordered sequence so [DELAY] and command order behave as before.
                 var actions = OraxenPlugin.get().getClickActionManager().parse(Player.class, legacyActions(legacy));
                 if (!actions.isEmpty())
-                    parsedActions.add(new ConditionalAction(player -> OraxenPlugin.get().getClickActionManager().runOrdered(player, actions), conditions, cooldown));
+                    parsedActions.add(new ConditionalAction((player, appearance) -> OraxenPlugin.get().getClickActionManager().runOrdered(player, actions), conditions, cooldown));
                 continue;
             }
 
@@ -226,28 +252,29 @@ public class BlockEvents {
             return actions.stream().anyMatch(action -> action.action() instanceof JavaAction);
         }
 
-        private void run(Player player) {
+        private void run(Player player, Consumer<List<String>> appearance) {
             for (ConditionalAction action : actions) {
-                action.run(player);
+                action.run(player, appearance);
             }
         }
     }
 
     private record ConditionalAction(BlockEventAction action, List<String> conditions, TimersFactory cooldown) {
-        private void run(Player player) {
+        private void run(Player player, Consumer<List<String>> appearance) {
+            if (action instanceof AppearanceAction && appearance == null) return;
             if (!ActionConditions.matches(player, conditions)) return;
             if (cooldown != null) {
                 var timer = cooldown.getTimer(player);
                 if (!timer.isFinished()) return;
                 timer.reset();
             }
-            action.run(player);
+            action.run(player, appearance);
         }
     }
 
     @FunctionalInterface
     private interface BlockEventAction {
-        void run(Player player);
+        void run(Player player, Consumer<List<String>> appearance);
     }
 
     @FunctionalInterface
@@ -255,9 +282,22 @@ public class BlockEvents {
         void run(Player player, Server server) throws Exception;
     }
 
+    public List<String> appearanceModels() {
+        return events.stream().flatMap(event -> event.actions().stream())
+                .map(ConditionalAction::action).filter(AppearanceAction.class::isInstance)
+                .map(AppearanceAction.class::cast).flatMap(action -> action.models().stream()).distinct().toList();
+    }
+
+    private record AppearanceAction(List<String> models) implements BlockEventAction {
+        @Override
+        public void run(Player player, Consumer<List<String>> appearance) {
+            appearance.accept(models);
+        }
+    }
+
     private record JavaAction(JavaEventScript script, String sourceID, String eventPath) implements BlockEventAction {
         @Override
-        public void run(Player player) {
+        public void run(Player player, Consumer<List<String>> appearance) {
             try {
                 script.run(player, Bukkit.getServer());
             } catch (Exception | LinkageError exception) {
@@ -270,7 +310,7 @@ public class BlockEvents {
 
     private record CommandAction(String command, CommandExecutor executor) implements BlockEventAction {
         @Override
-        public void run(Player player) {
+        public void run(Player player, Consumer<List<String>> appearance) {
             String parsedCommand = commandWithoutSlash(applyPlaceholders(command, player));
             if (parsedCommand.isEmpty()) return;
             executor.run(player, parsedCommand);
@@ -279,7 +319,7 @@ public class BlockEvents {
 
     private record MessageAction(String message) implements BlockEventAction {
         @Override
-        public void run(Player player) {
+        public void run(Player player, Consumer<List<String>> appearance) {
             AdventureUtils.sendMessage(player,
                     AdventureUtils.MINI_MESSAGE.deserialize(applyPlaceholders(message, player))
             );

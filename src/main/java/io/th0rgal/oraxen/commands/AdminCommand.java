@@ -44,7 +44,7 @@ public class AdminCommand {
                     } else {
                         Location loc = (Location) args.getOptional("location").orElse(player.getLocation());
                         String type = (String) args.get("type");
-                        int radius = clampRadius(player, (int) args.getOptional("radius").orElse(1));
+                        int radius = clampRadius(player, (int) args.getOptional("radius").orElse(0));
                         boolean isRandom = (boolean) args.getOptional("random").orElse(false);
                         if (type == null) return;
                         performEdits(getTargetLocations(loc, radius, isRandom), target -> {

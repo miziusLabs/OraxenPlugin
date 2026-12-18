@@ -52,6 +52,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -96,6 +97,7 @@ public class FurnitureMechanic extends Mechanic {
     private final String modelEngineID;
     private final String placedItemId;
     private final FurnitureAppearance appearance;
+    private final Map<String, FurnitureAppearance> eventAppearances = new LinkedHashMap<>();
     private float seatHeight;
     private final BlockEvents events;
     private FurnitureType furnitureType;
@@ -320,6 +322,15 @@ public class FurnitureMechanic extends Mechanic {
         jukebox = jukeboxSection != null ? new JukeboxBlock(mechanicFactory, jukeboxSection) : null;
 
         events = new BlockEvents(section, getItemID(), "furniture.events");
+        // Keep event variants separate so events alone never replace the default item or its skin.
+        for (String model : events.appearanceModels()) {
+            ConfigurationSection config = new MemoryConfiguration();
+            config.set("model", model);
+            config.set("generate_model", false);
+            String variant = getItemID() + "/events/" + UUID.nameUUIDFromBytes(model.getBytes(StandardCharsets.UTF_8));
+            eventAppearances.put(model, new FurnitureAppearance(variant, config,
+                    armorStandProperties.hasScale() ? armorStandProperties.getScale() : null));
+        }
         breakable = section.getBoolean("breakable", !events.hasLeftClickEvent());
 
         if (section.getBoolean("rotatable", false)) {
@@ -915,26 +926,34 @@ public class FurnitureMechanic extends Mechanic {
     }
 
     public void initializeAppearance(Map<String, ItemBuilder> items) {
-        if (appearance == null) return;
         ItemBuilder item = items.getOrDefault(placedItemId, items.get(getItemID()));
-        if (item != null) appearance.getRenderItems(item.getType());
+        if (item == null) return;
+        if (appearance != null) appearance.getRenderItems(item.getType());
+        eventAppearances.values().forEach(model -> model.getRenderItems(item.getType()));
     }
 
     public Map<String, ItemBuilder> getAppearanceRenderItems(Material material) {
-        if (appearance == null) return Map.of();
+        if (appearance == null && eventAppearances.isEmpty()) return Map.of();
         Material displayMaterial = OraxenItems.getOptionalItemById(placedItemId)
                 .map(ItemBuilder::getType).orElse(material);
-        return appearance.getRenderItems(displayMaterial);
+        Map<String, ItemBuilder> renders = new LinkedHashMap<>();
+        if (appearance != null) renders.putAll(appearance.getRenderItems(displayMaterial));
+        eventAppearances.values().forEach(model -> renders.putAll(model.getRenderItems(displayMaterial)));
+        return renders;
     }
 
     public ItemStack applyAppearance(ItemStack item, @Nullable String stage) {
         ItemStack result = item.clone();
         if (appearance == null) return result;
+        return applyVariant(result, appearance, stage);
+    }
+
+    private ItemStack applyVariant(ItemStack result, FurnitureAppearance variant, @Nullable String stage) {
         // Render with the configured material so API callers cannot select a variant
         // for which the resource pack has no predicates.
         OraxenItems.getOptionalItemById(placedItemId).or(() -> OraxenItems.getOptionalItemById(getItemID()))
                 .ifPresent(builder -> result.setType(builder.getType()));
-        return appearance.apply(result, stage);
+        return variant.apply(result, stage);
     }
 
     /**
@@ -1321,6 +1340,37 @@ public class FurnitureMechanic extends Mechanic {
         };
     }
 
+    public static ItemStack getDropItem(Entity entity, String itemId, ItemStack inventoryItem) {
+        ItemStack placed = getFurnitureItem(entity);
+        if (!itemId.equals(OraxenItems.getIdByItem(placed)) || placed.getType() != inventoryItem.getType())
+            return inventoryItem;
+
+        ItemMeta original = inventoryItem.getItemMeta();
+        if (original == null) return placed;
+        FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(itemId);
+        ItemUtils.editItemMeta(placed, meta -> {
+            ItemUtils.setDisplayName(meta, ItemUtils.getDisplayName(original));
+            if (mechanic == null) return;
+            if (mechanic.appearance != null || mechanic.eventAppearances.values().stream()
+                    .anyMatch(model -> model.matches(placed.getType(), meta))) {
+                FurnitureAppearance.copyModel(original, meta);
+            } else if (VersionUtil.atOrAbove("1.21.2") && meta.hasItemModel()
+                    && mechanic.isFurnitureModel(entity, meta.getItemModel())) {
+                meta.setItemModel(original.hasItemModel() ? original.getItemModel() : null);
+            }
+        });
+        return placed;
+    }
+
+    private boolean isFurnitureModel(Entity entity, NamespacedKey model) {
+        if (model.equals(getPlacementModel(entity))) return true;
+        String prefix = getItemID() + "/";
+        if (!model.getNamespace().equals("oraxen") || !model.getKey().startsWith(prefix)) return false;
+        String key = model.getKey().substring(prefix.length());
+        if (hasJukeboxActiveModel() && key.equals(jukebox.getActiveModel())) return true;
+        return hasGrowthStages() && growthStages.stream().anyMatch(stage -> key.equals(stage.getModelKey()));
+    }
+
     public static void setFurnitureItem(Entity entity, ItemStack item) {
         switch (entity.getType()) {
             case ITEM_FRAME, GLOW_ITEM_FRAME -> ((ItemFrame) entity).setItem(item, false);
@@ -1616,6 +1666,45 @@ public class FurnitureMechanic extends Mechanic {
         return Rotation.values()[Math.round(yaw / 45f) & 0x7];
     }
 
+    private void showModel(Entity baseEntity, List<String> models) {
+        SchedulerUtil.runOnOwningThread(baseEntity, () -> {
+            if (!baseEntity.isValid()) return;
+            ItemStack current = getFurnitureItem(baseEntity);
+            if (current == null || current.getType().isAir()) return;
+            int next = models.size() == 1 ? 0 : nextModelIndex(current, models);
+            FurnitureAppearance target = eventAppearances.get(models.get(next));
+            setFurnitureItem(baseEntity, applyVariant(current.clone(), target, null));
+        });
+    }
+
+    private int nextModelIndex(ItemStack current, List<String> models) {
+        ItemMeta meta = current.getItemMeta();
+        if (meta == null) return 0;
+        for (int i = 0; i < models.size(); i++) {
+            if (eventAppearances.get(models.get(i)).matches(current.getType(), meta))
+                return (i + 1) % models.size();
+        }
+
+        // Placement and event variants have different IDs even when they display the same model.
+        String displayed;
+        if (appearance != null) {
+            displayed = appearance.displayedModel(current.getType(), meta);
+        } else {
+            displayed = OraxenItems.getOptionalItemById(placedItemId).or(() -> OraxenItems.getOptionalItemById(getItemID()))
+                    .filter(item -> FurnitureAppearance.matches(item, meta))
+                    .map(ItemBuilder::getOraxenMeta).map(OraxenMeta::getModelName).orElse(null);
+        }
+        return displayed == null ? 0 : (models.indexOf(displayed) + 1) % models.size();
+    }
+
+    void runPlaceEvents(Player player, Entity baseEntity) {
+        events.runPlace(player, models -> showModel(baseEntity, models));
+    }
+
+    boolean runEvents(Player player, Action action, @Nullable Entity baseEntity) {
+        return events.run(player, action, baseEntity == null ? null : models -> showModel(baseEntity, models));
+    }
+
     public void runBreakEvents(Player player) {
         events.runBreak(player);
     }
@@ -1825,6 +1914,10 @@ public class FurnitureMechanic extends Mechanic {
     }
 
     public static void sitOnSeat(PersistentDataContainer pdc, Player player) {
+        sitOnSeat(pdc, player, null);
+    }
+
+    static void sitOnSeat(PersistentDataContainer pdc, Player player, @Nullable Entity baseEntity) {
         Entity bestStand = null;
         double bestDistance = Double.MAX_VALUE;
         for (UUID entityUuid : getSeatUuids(pdc)) {
@@ -1847,7 +1940,8 @@ public class FurnitureMechanic extends Mechanic {
         FurnitureMechanic mechanic = itemID != null ? OraxenFurniture.getFurnitureMechanic(itemID) : null;
         SchedulerUtil.runForEntity(bestStand, () -> {
             if (finalBestStand.addPassenger(player) && mechanic != null)
-                SchedulerUtil.runForEntity(player, () -> mechanic.runSitEvents(player), null);
+                SchedulerUtil.runForEntity(player, () -> mechanic.events.runSit(player,
+                        baseEntity == null ? null : models -> mechanic.showModel(baseEntity, models)), null);
         }, null);
     }
 

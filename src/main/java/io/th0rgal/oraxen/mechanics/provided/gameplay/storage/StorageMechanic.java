@@ -350,18 +350,11 @@ public class StorageMechanic {
 
             if (isShulker()) {
                 ItemStack defaultItem = OraxenItems.getItemById(mechanic.getItemID()).build();
-                ItemStack shulker = FurnitureMechanic.getFurnitureItem(baseEntity);
-                if (shulker != null) {
-                    ItemMeta shulkerMeta = shulker.getItemMeta();
-                    if (shulkerMeta != null) {
-                        shulkerMeta.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-                        ItemMeta defaultMeta = defaultItem.getItemMeta();
-                        ItemUtils.setDisplayName(shulkerMeta,
-                                defaultMeta != null ? ItemUtils.getDisplayName(defaultMeta) : null);
-                        shulker.setItemMeta(shulkerMeta);
-                    }
-                    baseEntity.getWorld().dropItemNaturally(baseEntity.getLocation(), shulker);
-                }
+                ItemStack shulker = FurnitureMechanic.getDropItem(baseEntity, mechanic.getItemID(), defaultItem);
+                ItemUtils.editItemMeta(shulker, meta ->
+                        meta.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items));
+                baseEntity.getWorld().dropItemNaturally(baseEntity.getLocation(), shulker);
+
             } else for (ItemStack item : items) {
                 if (item == null) continue;
                 baseEntity.getWorld().dropItemNaturally(baseEntity.getLocation(), item);
