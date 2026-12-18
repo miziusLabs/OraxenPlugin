@@ -97,8 +97,24 @@ public class ConfigsManager {
         return new File(plugin.getDataFolder(), "settings.yml");
     }
 
+    public boolean isDefaultSetting(String path, String value) {
+        return value.equals(defaultSettings.getString(path));
+    }
+
     public YamlConfiguration getLanguage() {
         return language != null ? language : defaultLanguage;
+    }
+
+    private void styleLanguage() {
+        String name = settings.getString(Settings.PLUGIN_LANGUAGE.getPath(), "english");
+        String resource = "languages/" + name + ".yml";
+        YamlConfiguration bundled = defaultLanguage;
+        if (!name.equals("english") && !name.contains("/") && !name.contains("\\")
+                && plugin.getClass().getClassLoader().getResource(resource) != null)
+            bundled = extractDefault(resource);
+        // A bundled-only load may return the shared English migration baseline.
+        if (language == defaultLanguage) language = extractDefault("languages/english.yml");
+        Message.styleDefaults(language, bundled, defaultLanguage);
     }
 
     public YamlConfiguration getFont() {
@@ -162,6 +178,8 @@ public class ConfigsManager {
             languageFile = "languages/english.yml";
         }
         language = validate(tempManager, languageFile, defaultLanguage);
+
+        styleLanguage();
 
         // check itemsFolder
         itemsFolder = new File(plugin.getDataFolder(), "items");
@@ -529,8 +547,8 @@ public class ConfigsManager {
             return;
 
         MiniMessage miniMessage = MiniMessage.miniMessage();
-        ctx.invalidAscentGlyphs.add("- <#529ced>" + miniMessage.escapeTags(name)
-                + "</#529ced> in <#529ced>" + miniMessage.escapeTags(path) + "</#529ced>");
+        ctx.invalidAscentGlyphs.add("- <accent>" + miniMessage.escapeTags(name)
+                + "</accent> in <accent>" + miniMessage.escapeTags(path) + "</accent>");
     }
 
     private void logInvalidGlyphAscents(GlyphParseContext ctx) {
