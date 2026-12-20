@@ -17,9 +17,12 @@ final class TranslationOverlays {
     private static final String ITEMS = "assets/minecraft/atlases/items.json";
     private static final byte[] EMPTY_ATLAS = "{\"sources\":[]}".getBytes(StandardCharsets.UTF_8);
 
+    // Aliases can share bytes but need different path-specific rules.
+    private record Source(String path, byte[] bytes) {}
     private record Range(long start, long end) {}
     private record Layer(String prefix, long start, long end, Map<String, byte[]> files) {}
 
+    private final Map<Source, ResourcePackRules> rules = new HashMap<>();
     private final Map<String, byte[]> output;
     private final JsonArray declarations;
     private final Set<String> directories = new HashSet<>();
@@ -35,7 +38,7 @@ final class TranslationOverlays {
             PackPipeline.AssetPath asset = PackPipeline.splitAssetPath(path);
             if (asset == null) return;
             directories.add(asset.prefix());
-            if (ResourcePackRules.supports(asset.path()) || asset.path().equals(BLOCKS) || asset.path().equals(ITEMS))
+            if (ResourcePackRules.supports(asset.path()))
                 folders.computeIfAbsent(asset.prefix(), ignored -> new LinkedHashMap<>()).put(asset.path(), bytes);
         });
         layers.add(new Layer("", FIRST, END, folders.getOrDefault("", Map.of())));
@@ -103,47 +106,48 @@ final class TranslationOverlays {
         return excluded;
     }
 
-    private void compile(Set<String> legacyOnly) {
-        // Read each original independently. A lossy downgrade must never feed the next upgrade.
-        // Aliased files can share bytes but have different path-specific translation rules.
-        record Source(String path, byte[] bytes) {}
-        Map<Source, ResourcePackRules> cache = new HashMap<>();
+    private byte[] translate(String path, byte[] source, int format) {
+        return rules.computeIfAbsent(new Source(path, source),
+                key -> new ResourcePackRules(key.path(), key.bytes())).forFormat(format);
+    }
+
+    private Map<String, byte[]> changesAt(long point, Set<String> legacyOnly) {
+        int format = (int) (point / MINOR_SCALE);
+        Map<String, byte[]> active = new LinkedHashMap<>();
+        for (Layer layer : layers) {
+            if (point < layer.start || point >= layer.end) continue;
+            layer.files.forEach((path, bytes) -> {
+                if (format < 46 || !legacyOnly.contains(layer.prefix + path)) active.put(path, bytes);
+            });
+        }
+
+        // If only the item atlas exists, older clients need a combined root atlas
+        // and newer clients need an empty block atlas to undo that combination.
+        byte[] items = active.get(ITEMS);
+        if (items != null) active.putIfAbsent(BLOCKS, EMPTY_ATLAS);
         Map<String, byte[]> root = layers.getFirst().files;
-        List<Long> points = new ArrayList<>(boundaries);
+        Map<String, byte[]> changes = new LinkedHashMap<>();
+        for (var entry : active.entrySet()) {
+            String path = entry.getKey();
+            if (format < 75 && path.equals(ITEMS)) continue;
+            byte[] source = entry.getValue();
+            byte[] translated = translate(path, source, format);
+            if (format < 75 && path.equals(BLOCKS) && items != null)
+                translated = AtlasGenerator.mergeSplitAtlasesForLegacyTarget(translated, translate(ITEMS, items, format));
+
+            // Always translate the original. Compare it with what this client inherits
+            // after the oldest client's changes have been written to the root.
+            byte[] inherited = source == root.get(path) || source == EMPTY_ATLAS ? output.get(path) : source;
+            if (!Arrays.equals(inherited, translated)) changes.put(path, translated);
+        }
+        return changes;
+    }
+
+    private void compile(Set<String> legacyOnly) {
         Map<String, byte[]> pending = new LinkedHashMap<>();
         Map<String, Long> starts = new HashMap<>();
-        for (long point : points) {
-            int format = (int) (point / MINOR_SCALE);
-            Map<String, byte[]> active = new LinkedHashMap<>();
-            for (Layer layer : layers) {
-                if (point < layer.start || point >= layer.end) continue;
-                layer.files.forEach((path, bytes) -> {
-                    if (format < 46 || !legacyOnly.contains(layer.prefix + path)) active.put(path, bytes);
-                });
-            }
-            Map<String, byte[]> changes = new LinkedHashMap<>();
-            for (var entry : active.entrySet()) {
-                String path = entry.getKey();
-                byte[] source = entry.getValue();
-                if (path.equals(BLOCKS) && active.containsKey(ITEMS)) continue;
-                ResourcePackRules rules = cache.computeIfAbsent(new Source(path, source),
-                        key -> new ResourcePackRules(key.path(), key.bytes()));
-                byte[] translated = rules.forFormat(format);
-                if (path.equals(ITEMS) && format < 75) continue;
-                byte[] inherited = source == root.get(path) ? output.get(path) : source;
-                if (!Arrays.equals(inherited, translated)) changes.put(path, translated);
-            }
-            if (active.containsKey(ITEMS)) {
-                byte[] blocks = active.getOrDefault(BLOCKS, EMPTY_ATLAS);
-                byte[] translated = cache.computeIfAbsent(new Source(BLOCKS, blocks),
-                        key -> new ResourcePackRules(key.path(), key.bytes())).forFormat(format);
-                if (format < 75) {
-                    byte[] items = cache.get(new Source(ITEMS, active.get(ITEMS))).forFormat(format);
-                    translated = AtlasGenerator.mergeSplitAtlasesForLegacyTarget(translated, items);
-                }
-                byte[] inherited = blocks == root.get(BLOCKS) || !active.containsKey(BLOCKS) ? output.get(BLOCKS) : blocks;
-                if (!Arrays.equals(inherited, translated)) changes.put(BLOCKS, translated);
-            }
+        for (long point : boundaries) {
+            Map<String, byte[]> changes = changesAt(point, legacyOnly);
             if (point == FIRST) {
                 output.putAll(changes);
                 continue;

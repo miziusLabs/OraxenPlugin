@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.configs;
 
+import io.th0rgal.oraxen.pack.generation.MultiVersionPackValidator;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
@@ -83,9 +84,7 @@ public final class AppearanceMode {
     public static boolean isModelDataFloatEnabled() {
         // The legacy download and each item stack need the same numeric ID even when
         // the server uses modern item_model components or string selectors.
-        if (Boolean.TRUE.equals(Settings.MULTI_VERSION_PACKS.toBool())
-                && Boolean.TRUE.equals(Settings.UPLOAD.toBool())
-                && !"self-host".equalsIgnoreCase(Settings.UPLOAD_TYPE.toString())) return true;
+        if (MultiVersionPackValidator.isEnabled()) return true;
 
         // Check new key first
         Boolean newKey = toBoolOrNull(Settings.APPEARANCE_MODEL_DATA_FLOAT);
@@ -166,7 +165,7 @@ public final class AppearanceMode {
 
     // Older servers only put numeric model data on stacks, even when the modern pack uses string IDs.
     static boolean shouldUseNumericDispatch() {
-        return VersionUtil.atOrAbove("1.21.4") ? isModelDataFloatEnabled() : Settings.MULTI_VERSION_PACKS.toBool();
+        return VersionUtil.atOrAbove("1.21.4") ? isModelDataFloatEnabled() : MultiVersionPackValidator.isEnabled();
     }
 
     public static boolean shouldUseBothDispatchModes() {

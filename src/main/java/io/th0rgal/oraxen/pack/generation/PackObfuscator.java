@@ -31,8 +31,16 @@ public final class PackObfuscator {
     }
 
     public static void obfuscate(List<VirtualFile> output) {
+        obfuscateConfigured(output);
+    }
+
+    /** Returns whether callers need to refresh their cached paths and bytes. */
+    static boolean obfuscateConfigured(List<VirtualFile> output) {
         Object rawType = Settings.PACK_OBFUSCATION_TYPE.getValue();
-        obfuscate(output, rawType == null ? null : rawType.toString(), true);
+        Type type = Type.from(rawType == null ? null : rawType.toString());
+        if (type == Type.NONE) return false;
+        obfuscate(output, type, true);
+        return true;
     }
 
     static void obfuscate(List<VirtualFile> output, String rawType) {
@@ -40,11 +48,14 @@ public final class PackObfuscator {
     }
 
     static void obfuscate(List<VirtualFile> output, String rawType, boolean logSummary) {
-        Type type = Type.from(rawType);
+        obfuscate(output, Type.from(rawType), logSummary);
+    }
+
+    private static void obfuscate(List<VirtualFile> output, Type type, boolean logSummary) {
         if (type == Type.NONE || output == null || output.isEmpty()) return;
 
         if (output.stream().anyMatch(file -> file.getPath().contains("/assets/"))) {
-            PackPipeline.processSnapshots(output, snapshot -> obfuscate(snapshot, rawType, logSummary));
+            PackPipeline.processSnapshots(output, snapshot -> obfuscate(snapshot, type, logSummary));
             return;
         }
 

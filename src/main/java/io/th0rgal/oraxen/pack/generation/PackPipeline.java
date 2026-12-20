@@ -10,6 +10,7 @@ import io.th0rgal.oraxen.utils.logs.Logs;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -24,6 +25,20 @@ import java.util.function.Consumer;
 /** Composes native additive resources. The first file has the highest priority. */
 final class PackPipeline {
     private PackPipeline() {}
+
+    /** Read one-shot event streams in priority order, keeping the first copy of each path. */
+    static Map<String, byte[]> materialize(List<VirtualFile> output) {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        for (VirtualFile file : output) {
+            try (InputStream input = file.getInputStream()) {
+                if (input == null) throw new IOException("Unreadable pack entry " + file.getPath());
+                files.putIfAbsent(file.getPath(), input.readAllBytes());
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
+            }
+        }
+        return files;
+    }
 
     static void mergeNativeFiles(List<VirtualFile> files, boolean mergeFonts) {
         Map<String, JsonObject> merged = new LinkedHashMap<>();

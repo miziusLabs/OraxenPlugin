@@ -69,10 +69,9 @@ class PackTranslationTest {
                 Map.of(), new JsonObject(), "torches", true).files();
         translation.rememberSnapshot("", files);
         files.put(definition, original.replace("diamond", "emerald").getBytes(UTF_8));
-        var output = PackMerger.virtualFiles(files);
 
-        assertEquals(Set.of(model), translation.translateOutput(output));
-        var legacy = output.stream().filter(file -> file.getPath().equals(model)).findFirst().orElseThrow().toJsonObject();
+        assertEquals(Set.of(model), translation.translateOutput(files, new JsonObject()));
+        var legacy = PackMerger.object(files.get(model));
         assertEquals("minecraft:block/torch", legacy.getAsJsonObject("textures").get("layer0").getAsString());
         assertEquals("item/emerald", legacy.getAsJsonArray("overrides").get(0).getAsJsonObject().get("model").getAsString());
 
@@ -83,9 +82,8 @@ class PackTranslationTest {
                 Map.of(), new JsonObject(), "torches", true).files();
         translation.rememberSnapshot("", files);
         files.put(definition, original.replace("diamond", "emerald").getBytes(UTF_8));
-        output = PackMerger.virtualFiles(files);
-        assertTrue(translation.translateOutput(output).isEmpty());
-        var authored = output.stream().filter(file -> file.getPath().equals(model)).findFirst().orElseThrow().toJsonObject();
+        assertTrue(translation.translateOutput(files, new JsonObject()).isEmpty());
+        var authored = PackMerger.object(files.get(model));
         assertEquals("custom:handheld_torch", authored.get("parent").getAsString());
         assertEquals("item/emerald", authored.getAsJsonArray("overrides").get(0).getAsJsonObject().get("model").getAsString());
     }

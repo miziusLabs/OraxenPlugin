@@ -28,26 +28,23 @@ final class ResourcePackRules {
             this(boundary, oldId, newId, false);
         }
 
-        void addAliases(Map<String, byte[]> files, int sourceFormat) {
-            String from = sourceFormat >= boundary ? newId : oldId;
-            String to = from.equals(oldId) ? newId : oldId;
-            alias(files, "textures/" + from + ".png", "textures/" + to + ".png");
+        void addAliases(Map<String, byte[]> files) {
+            alias(files, "textures/" + oldId + ".png", "textures/" + newId + ".png");
             if (textureOnly) return;
-            alias(files, "models/" + from + ".json", "models/" + to + ".json");
-            String folder = from.startsWith("block/") ? "blockstates/" : "items/";
-            alias(files, folder + from.substring(from.indexOf('/') + 1) + ".json",
-                    folder + to.substring(to.indexOf('/') + 1) + ".json");
+            alias(files, "models/" + oldId + ".json", "models/" + newId + ".json");
+            String folder = oldId.startsWith("block/") ? "blockstates/" : "items/";
+            alias(files, folder + oldId.substring(oldId.indexOf('/') + 1) + ".json",
+                    folder + newId.substring(newId.indexOf('/') + 1) + ".json");
         }
 
-        private static void alias(Map<String, byte[]> files, String from, String to) {
-            String source = "assets/minecraft/" + from;
-            String target = "assets/minecraft/" + to;
-            // Packs with a wide supported range may actually use the opposite spelling.
-            if (!files.containsKey(source)) {
-                source = "assets/minecraft/" + to;
-                target = "assets/minecraft/" + from;
-            }
-            if (!files.containsKey(source) || files.containsKey(target)) return;
+        // A pack can use either spelling regardless of its declared format.
+        private static void alias(Map<String, byte[]> files, String before, String after) {
+            String oldPath = "assets/minecraft/" + before;
+            String newPath = "assets/minecraft/" + after;
+            boolean hasOld = files.containsKey(oldPath);
+            if (hasOld == files.containsKey(newPath)) return;
+            String source = hasOld ? oldPath : newPath;
+            String target = hasOld ? newPath : oldPath;
             files.put(target, files.get(source));
             if (files.containsKey(source + ".mcmeta")) files.putIfAbsent(target + ".mcmeta", files.get(source + ".mcmeta"));
         }

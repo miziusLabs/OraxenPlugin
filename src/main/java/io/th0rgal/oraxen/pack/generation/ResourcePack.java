@@ -104,24 +104,11 @@ public class ResourcePack {
         // Re-evaluate dispatch mode normalization on each generation (covers reload)
         io.th0rgal.oraxen.pack.dispatch.PackSender.resetDispatchNormalization();
 
-        boolean multiVersionEnabled = Settings.MULTI_VERSION_PACKS.toBool();
-        boolean isSelfHost = Settings.UPLOAD_TYPE.toString().equalsIgnoreCase("self-host");
-
         try {
-            if (multiVersionEnabled) {
-                if (isSelfHost) {
-                    Logs.logError("Multi-version packs are incompatible with self-host upload.");
-                    Logs.logError("SelfHost can only serve one file at /pack.zip");
-                    Logs.logError("Falling back to single-pack mode for this generation");
-                    multiVersionEnabled = false;
-                } else if (!Settings.UPLOAD.toBool()) {
-                    Logs.logWarning("Multi-version packs require upload to be enabled.");
-                    Logs.logWarning("Falling back to single-pack mode for this generation");
-                    multiVersionEnabled = false;
-                }
+            multiVersionResolved = MultiVersionPackValidator.isEnabled();
+            if (!multiVersionResolved && Settings.MULTI_VERSION_PACKS.toBool()) {
+                Logs.logWarning("Oraxen will generate one resource pack because multi-version packs require upload to a provider other than self-host.");
             }
-
-            this.multiVersionResolved = multiVersionEnabled;
 
             if (!prepareGenerationPreamble()) {
                 finishGeneration();
@@ -1169,12 +1156,12 @@ public class ResourcePack {
         PackTranslation translation = multiVersionResolved ? packMerger.translateVersions() : null;
         if (translation == null) packMerger.setConvertLegacyItemModels(VersionUtil.atOrAbove("1.21.4")
                 && AppearanceMode.shouldGenerateVanillaItemDefinitions());
-        packMerger.mergeUploadedPacks();
+        packMerger.importUploadedPacks();
         if (modelEngineFolder != null) {
             File modelEnginePack = new File(modelEngineFolder, "resource pack.zip");
             if (!modelEnginePack.isFile()) modelEnginePack = new File(modelEngineFolder, "resource pack");
             if (modelEnginePack.exists()) {
-                packMerger.mergeModelEnginePack(modelEnginePack);
+                packMerger.importModelEnginePack(modelEnginePack);
             } else {
                 Logs.logWarning("Could not find ModelEngine resource pack.zip or resource pack folder");
             }

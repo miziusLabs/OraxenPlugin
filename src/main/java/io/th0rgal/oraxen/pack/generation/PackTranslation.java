@@ -3,18 +3,13 @@ package io.th0rgal.oraxen.pack.generation;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import io.th0rgal.oraxen.utils.VirtualFile;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -73,7 +68,7 @@ final class PackTranslation {
                 }
             }
         });
-        for (var rename : ResourcePackRules.RENAMES) rename.addAliases(result, sourceFormat);
+        for (var rename : ResourcePackRules.RENAMES) rename.addAliases(result);
         TextureFormatRules.addAliases(result);
         SpriteSheetRules.translate(result, sourceFormat);
         if (!mergeDuplicates) originals.keySet().removeAll(result.keySet());
@@ -130,18 +125,7 @@ final class PackTranslation {
     }
 
     /** The pack event has run. Translate the effective, merged JSON before obfuscating references. */
-    Set<String> translateOutput(List<VirtualFile> output) {
-        Map<String, byte[]> files = new LinkedHashMap<>();
-        for (VirtualFile file : output) {
-            try (InputStream input = file.getInputStream()) {
-                if (input == null) throw new IOException("Unreadable pack entry " + file.getPath());
-                files.putIfAbsent(file.getPath(), input.readAllBytes());
-            } catch (IOException exception) {
-                throw new UncheckedIOException(exception);
-            }
-        }
-        JsonObject metadata = PackMerger.object(files.get("pack.mcmeta"));
-        if (metadata == null) metadata = new JsonObject();
+    Set<String> translateOutput(Map<String, byte[]> files, JsonObject metadata) {
         completeOutput(files, metadata);
         Set<String> legacyOnly = new HashSet<>();
         for (String path : generated) {
@@ -153,8 +137,6 @@ final class PackTranslation {
         }
         resetSnapshots();
         if (TranslationOverlays.apply(files, metadata, legacyOnly)) files.put("pack.mcmeta", bytes(metadata));
-        output.clear();
-        output.addAll(PackMerger.virtualFiles(files));
         return legacyOnly;
     }
 
