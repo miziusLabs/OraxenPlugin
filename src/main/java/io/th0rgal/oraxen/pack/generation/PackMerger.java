@@ -16,7 +16,7 @@ import java.util.zip.ZipInputStream;
 /** Imports complete source layers before resolving their resource priority. */
 public class PackMerger {
     private static final Comparator<String> PATH_ORDER = String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
-    private static final long MINOR_SCALE = 1L << 31;
+    static final long MINOR_SCALE = 1L << 31;
     private static final long MAX_FORMAT = Integer.MAX_VALUE * MINOR_SCALE + MINOR_SCALE - 1;
     private final File uploadsDirectory;
     private final PackExclusions exclusions;
@@ -27,6 +27,7 @@ public class PackMerger {
     private final JsonObject sodiumMetadata = new JsonObject();
     private final Map<String, Map<String, byte[]>> overlaySnapshots = new LinkedHashMap<>();
     private boolean convertLegacyItemModels;
+    private PackTranslation translation;
     private boolean shaderWarningShown;
 
     private record Overlay(JsonObject declaration, long min, long max, Map<String, byte[]> files) {}
@@ -42,6 +43,10 @@ public class PackMerger {
 
     public void setConvertLegacyItemModels(boolean convertLegacyItemModels) {
         this.convertLegacyItemModels = convertLegacyItemModels;
+    }
+
+    void translateVersions() {
+        translation = new PackTranslation();
     }
 
     public List<VirtualFile> mergeUploadedPacks() {
@@ -388,7 +393,10 @@ public class PackMerger {
             Map<String, byte[]> active = new LinkedHashMap<>(layer.base);
             if (version != null) for (Overlay overlay : layer.overlays)
                 if (overlay.min <= version && version <= overlay.max) replaceAll(active, overlay.files);
-            if (convertLegacyItemModels)
+            if (translation != null)
+                active = translation.translateLayer(active, result, layer.metadata, layer.source,
+                        Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool()));
+            else if (convertLegacyItemModels)
                 active = ItemModelMerger.convertLegacyLayer(active, result,
                         Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool()));
             mergeAll(result, active, layer.source, sources, overrides);
@@ -567,7 +575,7 @@ public class PackMerger {
         return value;
     }
 
-    private static List<VirtualFile> virtualFiles(Map<String, byte[]> files) {
+    static List<VirtualFile> virtualFiles(Map<String, byte[]> files) {
         List<VirtualFile> result = new ArrayList<>();
         files.forEach((path, bytes) -> {
             int slash = path.lastIndexOf('/');
@@ -576,7 +584,7 @@ public class PackMerger {
         return result;
     }
 
-    private static JsonObject object(byte[] bytes) {
+    static JsonObject object(byte[] bytes) {
         if (bytes == null) return null;
         try {
             JsonElement value = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
@@ -626,7 +634,7 @@ public class PackMerger {
         return pair;
     }
 
-    private static void addRange(JsonObject declaration, long min, long max) {
+    static void addRange(JsonObject declaration, long min, long max) {
         declaration.add("min_format", formatValue(min, false));
         declaration.add("max_format", formatValue(max, true));
         if (min / MINOR_SCALE < 65) {

@@ -123,20 +123,12 @@ public class ResourcePack {
 
             this.multiVersionResolved = multiVersionEnabled;
 
-            if (multiVersionEnabled) {
-                // The single-pack manager keeps serving players until the multi-version packs are uploaded.
-                boolean switchingFromSinglePack = OraxenPlugin.get().getUploadManager() != null;
-                generateMultiVersion(switchingFromSinglePack);
-                finishGeneration();
-                return;
-            }
-
             if (!prepareGenerationPreamble()) {
                 finishGeneration();
                 return;
             }
 
-            startSinglePackGenerationAsync();
+            startPackGenerationAsync();
         } catch (UncheckedIOException exception) {
             Logs.logError("Failed to read the resource pack files, keeping the previous pack");
             Logs.debug(exception);
@@ -147,7 +139,7 @@ public class ResourcePack {
         }
     }
 
-    private void startSinglePackGenerationAsync() {
+    private void startPackGenerationAsync() {
         ExecutorService packWorker = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "Oraxen-PackWorker");
             thread.setDaemon(true);
@@ -161,8 +153,8 @@ public class ResourcePack {
                     if (shutdownRequested) return;
                     ItemAssetGenerator.generate(multiVersionResolved);
                     if (shutdownRequested) return;
-                    SchedulerUtil.runTask(() -> continueSinglePackGenerationOnMain(packWorker));
-                } catch (Exception exception) {
+                    SchedulerUtil.runTask(() -> continuePackGenerationOnMain(packWorker));
+                } catch (Exception | LinkageError exception) {
                     handleGenerationFailure(packWorker, "async item asset generation", exception);
                 }
             });
@@ -173,7 +165,7 @@ public class ResourcePack {
         }
     }
 
-    private void continueSinglePackGenerationOnMain(ExecutorService packWorker) {
+    private void continuePackGenerationOnMain(ExecutorService packWorker) {
         if (shutdownRequested) {
             finishGeneration();
             return;
@@ -184,7 +176,7 @@ public class ResourcePack {
 
             List<VirtualFile> output = new ArrayList<>(outputFiles.values());
             submitAsyncPackCollection(packWorker, output);
-        } catch (Exception exception) {
+        } catch (Exception | LinkageError exception) {
             handleGenerationFailure(packWorker, "sync pack generation", exception);
         }
     }
@@ -197,7 +189,7 @@ public class ResourcePack {
                     collectPackFilesAsyncSafe(output);
                     if (shutdownRequested) return;
                     SchedulerUtil.runTask(() -> continuePostCollectionOnMain(packWorker, output));
-                } catch (Exception exception) {
+                } catch (Exception | LinkageError exception) {
                     handleGenerationFailure(packWorker, "async pack collection", exception);
                 }
             });
@@ -216,7 +208,7 @@ public class ResourcePack {
             ItemAssetGenerator.applyArmorStandModelOverrides(output);
             Collections.sort(output);
             submitAsyncPostProcessing(packWorker, output, resolveModelEngineFolder());
-        } catch (Exception exception) {
+        } catch (Exception | LinkageError exception) {
             handleGenerationFailure(packWorker, "sync custom armor generation", exception);
         }
     }
@@ -228,8 +220,8 @@ public class ResourcePack {
                     if (shutdownRequested) return;
                     postProcessOutputAsyncSafe(output, modelEngineFolder);
                     if (shutdownRequested) return;
-                    SchedulerUtil.runTask(() -> finishSinglePackOutputOnMain(packWorker, output));
-                } catch (Exception exception) {
+                    SchedulerUtil.runTask(() -> finishPackOutputOnMain(packWorker, output));
+                } catch (Exception | LinkageError exception) {
                     handleGenerationFailure(packWorker, "async pack post-processing", exception);
                 }
             });
@@ -238,7 +230,7 @@ public class ResourcePack {
         }
     }
 
-    private void finishSinglePackOutputOnMain(ExecutorService packWorker, List<VirtualFile> output) {
+    private void finishPackOutputOnMain(ExecutorService packWorker, List<VirtualFile> output) {
         if (shutdownRequested) {
             finishGeneration();
             return;
@@ -249,19 +241,28 @@ public class ResourcePack {
             OraxenPackGeneratedEvent event = new OraxenPackGeneratedEvent(output);
             event.callEvent();
             output = event.getOutput();
-            writeSinglePackAsync(packWorker, output);
-        } catch (Exception exception) {
+            writePackAsync(packWorker, output);
+        } catch (Exception | LinkageError exception) {
             handleGenerationFailure(packWorker, "sync pack finalization", exception);
         }
     }
 
-    private void writeSinglePackAsync(ExecutorService packWorker, List<VirtualFile> output) {
+    private void writePackAsync(ExecutorService packWorker, List<VirtualFile> output) {
         try {
             packWorker.submit(() -> {
                 try {
                     if (shutdownRequested) return;
-                    filterGeneratedCoreShadersBelow1214(output, MinecraftVersion.getCurrentVersion());
                     File packFile = resolvePackFile();
+                    if (multiVersionResolved) {
+                        var generator = new MultiVersionPackGenerator(packFolder, packFile,
+                                textShaderGenerator.getGeneratedCoreShaderHashes());
+                        boolean switching = OraxenPlugin.get().getUploadManager() != null;
+                        if (generator.writeVersions(output, switching, mergedImportOverlayEntries))
+                            usePackFile(packFile);
+                        finishGeneration();
+                        return;
+                    }
+                    filterGeneratedCoreShadersBelow1214(output, MinecraftVersion.getCurrentVersion());
                     UnprotectedPackWriter.writeConfigured(output, packFolder);
                     PackObfuscator.obfuscate(output);
                     PackPipeline.sparsifyGeneratedOverlays(output, mergedImportOverlayEntries);
@@ -276,7 +277,7 @@ public class ResourcePack {
                     }
                     usePackFile(packFile);
                     SchedulerUtil.runTask(this::uploadGeneratedPackAndFinish);
-                } catch (Exception exception) {
+                } catch (Exception | LinkageError exception) {
                     handleGenerationFailure(packWorker, "async pack writing", exception);
                 } finally {
                     packWorker.shutdown();
@@ -335,7 +336,7 @@ public class ResourcePack {
         finishGeneration();
     }
 
-    private void handleGenerationFailure(ExecutorService packWorker, String phase, Exception exception) {
+    private void handleGenerationFailure(ExecutorService packWorker, String phase, Throwable exception) {
         Logs.logError("Failed during <blue>" + phase + "</blue>, keeping the previous pack");
         Logs.debug(exception);
         packWorker.shutdown();
@@ -416,38 +417,6 @@ public class ResourcePack {
         }
     }
 
-    /**
-     * Prepares the environment and generates all base pack assets.
-     * This is shared logic between single-pack and multi-version generation.
-     *
-     * @return List of generated VirtualFiles ready for zipping
-     */
-    private List<VirtualFile> prepareAndGenerateBaseAssets() {
-        if (!prepareGenerationPreamble()) {
-            return new ArrayList<>();
-        }
-
-        ItemAssetGenerator.generate(multiVersionResolved);
-        return generateBaseAssets();
-    }
-
-    /**
-     * Generates all base pack assets (items, fonts, shaders, blocks, etc.).
-     * This is the core generation logic shared between single-pack and multi-version.
-     *
-     * @return List of generated VirtualFiles
-     */
-    private List<VirtualFile> generateBaseAssets() {
-        generateMiscAssets();
-        applyPackModifiers();
-
-        List<VirtualFile> output = new ArrayList<>(outputFiles.values());
-        collectPackFiles(output);
-        ItemAssetGenerator.applyArmorStandModelOverrides(output);
-        postProcessOutput(output);
-
-        return output;
-    }
 
     /** Generates non-item assets: fonts, shaders, scoreboard tweaks, and armor. */
     private void generateMiscAssets() {
@@ -470,20 +439,6 @@ public class ResourcePack {
                 modifier.accept(packFolder);
     }
 
-    /**
-     * Collects all pack files from the pack folder into the output list,
-     * merges uploaded packs, converts lang files, and handles custom armor.
-     */
-    private void collectPackFiles(List<VirtualFile> output) {
-        try {
-            collectPackFilesAsyncSafe(output);
-            handleCustomArmor(output);
-            Collections.sort(output);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
     private void collectPackFilesAsyncSafe(List<VirtualFile> output) throws IOException {
         fileCollector.getFilesInFolder(packFolder, output, packFolder.getCanonicalPath(), packFolder.getName() + ".zip");
 
@@ -496,15 +451,6 @@ public class ResourcePack {
                         folder.getName().matches("models|textures|lang|font|sounds") ? "assets/minecraft" : "");
             }
 
-    }
-
-    /**
-     * Post-processes the output: verifies textures, generates atlases,
-     * merges duplicates, filters excluded extensions, and generates sounds.
-     */
-    private void postProcessOutput(List<VirtualFile> output) {
-        postProcessOutputAsyncSafe(output, resolveModelEngineFolder());
-        PackPipeline.processSnapshots(output, soundGenerator::generateSound);
     }
 
     private void postProcessOutputAsyncSafe(List<VirtualFile> output, File modelEngineFolder) {
@@ -541,29 +487,6 @@ public class ResourcePack {
                         excluded.add(virtual);
             output.removeAll(excluded);
         }
-    }
-
-    /**
-     * Generates multiple resource pack versions for different Minecraft client versions.
-     * This method delegates to MultiVersionPackGenerator when multi_version_packs is enabled.
-     *
-     * @param switchingFromSinglePack true if we're switching from single-pack mode (treat as reload)
-     */
-    private void generateMultiVersion(boolean switchingFromSinglePack) {
-        // Use shared generation logic
-        List<VirtualFile> output = prepareAndGenerateBaseAssets();
-
-        // Early exit if generation is disabled (empty output)
-        if (output.isEmpty()) {
-            return;
-        }
-
-        // Use MultiVersionPackGenerator for multi-version zip and upload
-        File packFile = resolvePackFile();
-        MultiVersionPackGenerator multiVersionGenerator = new MultiVersionPackGenerator(packFolder, packFile,
-                textShaderGenerator.getGeneratedCoreShaderHashes());
-        if (multiVersionGenerator.generateMultipleVersions(output, switchingFromSinglePack, mergedImportOverlayEntries))
-            usePackFile(packFile);
     }
 
     /** Switches to the newly written pack and deletes the previous one if the output location changed. */
@@ -1243,8 +1166,9 @@ public class ResourcePack {
         mergedImportOverlayEntries = new JsonArray();
         boolean preserveNativeOverlays = isMcmetaGenerationDisabled();
         PackMerger packMerger = new PackMerger(packFolder, packExclusions);
-        packMerger.setConvertLegacyItemModels(multiVersionResolved
-                || (VersionUtil.atOrAbove("1.21.4") && AppearanceMode.shouldGenerateVanillaItemDefinitions()));
+        if (multiVersionResolved) packMerger.translateVersions();
+        else packMerger.setConvertLegacyItemModels(VersionUtil.atOrAbove("1.21.4")
+                && AppearanceMode.shouldGenerateVanillaItemDefinitions());
         packMerger.mergeUploadedPacks();
         if (modelEngineFolder != null) {
             File modelEnginePack = new File(modelEngineFolder, "resource pack.zip");
@@ -1265,11 +1189,11 @@ public class ResourcePack {
             if (!file.getPath().equals("pack.mcmeta") || !file.isJsonObject()) continue;
             JsonObject metadata = file.toJsonObject();
             JsonObject languages = packMerger.getMergedLanguageMetadata();
-            if (!languages.isEmpty()) metadata.add("language", languages);
+            if (languages.size() > 0) metadata.add("language", languages);
             JsonObject filters = packMerger.getMergedFilterMetadata();
-            if (!filters.isEmpty()) metadata.add("filter", filters);
+            if (filters.size() > 0) metadata.add("filter", filters);
             JsonObject sodium = packMerger.getMergedSodiumMetadata();
-            if (!sodium.isEmpty()) metadata.add("sodium", sodium);
+            if (sodium.size() > 0) metadata.add("sodium", sodium);
             if (preserveNativeOverlays) {
                 PackMcmetaUtils.appendOverlayEntries(metadata, mergedImportOverlayEntries);
             } else {

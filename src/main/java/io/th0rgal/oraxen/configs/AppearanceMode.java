@@ -81,6 +81,12 @@ public final class AppearanceMode {
      * with minecraft:range_dispatch. Also sets integer CustomModelData on items.
      */
     public static boolean isModelDataFloatEnabled() {
+        // The legacy download and each item stack need the same numeric ID even when
+        // the server uses modern item_model components or string selectors.
+        if (Boolean.TRUE.equals(Settings.MULTI_VERSION_PACKS.toBool())
+                && Boolean.TRUE.equals(Settings.UPLOAD.toBool())
+                && !"self-host".equalsIgnoreCase(Settings.UPLOAD_TYPE.toString())) return true;
+
         // Check new key first
         Boolean newKey = toBoolOrNull(Settings.APPEARANCE_MODEL_DATA_FLOAT);
         if (newKey != null) {

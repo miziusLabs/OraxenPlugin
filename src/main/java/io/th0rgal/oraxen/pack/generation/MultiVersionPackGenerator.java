@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Generates multiple versions of resource packs for different Minecraft client versions.
@@ -48,9 +49,10 @@ import java.util.Map;
  *
  * <ol>
  *   <li>ResourcePack.generate() checks if multi-version mode is enabled</li>
- *   <li>If enabled, MultiVersionPackGenerator.generateMultipleVersions() is called</li>
+ *   <li>The worker translates the merged pack after the generation event</li>
  *   <li>VirtualFiles are materialized to byte arrays to allow reuse across multiple packs</li>
- *   <li>For each target Minecraft version, a pack ZIP is created with appropriate pack.mcmeta</li>
+ *   <li>Two ZIPs are created, one below 1.21.4 and one from 1.21.4 onward.
+ *       Each contains the overlays for its client range.</li>
  *   <li>MultiVersionUploadManager uploads all pack versions to the hosting provider</li>
  *   <li>MultiVersionPackSender registers to listen for player joins</li>
  *   <li>When a player joins, their client version is detected and the appropriate pack is sent</li>
@@ -77,8 +79,6 @@ import java.util.Map;
 public class MultiVersionPackGenerator {
 
     private static final MinecraftVersion GENERATED_CORE_SHADER_MIN_VERSION = new MinecraftVersion("1.21.4");
-    private static final String BLOCKS_ATLAS_PATH = "assets/minecraft/atlases/blocks.json";
-    private static final String ITEMS_ATLAS_PATH = "assets/minecraft/atlases/items.json";
 
     private final File packFolder;
     private final File legacyPack;
@@ -115,15 +115,17 @@ public class MultiVersionPackGenerator {
     }
 
     public boolean generateMultipleVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries) {
-        Logs.logInfo("The multi-version resource packs are being generated.");
-
-        // Fire event to allow modifications before generation
         OraxenPackGeneratedEvent event = new OraxenPackGeneratedEvent(output);
         event.callEvent();
-        output = event.getOutput();
+        return writeVersions(event.getOutput(), switchingFromSinglePack, generatedOverlayEntries);
+    }
+
+    boolean writeVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries) {
+        Logs.logInfo("The multi-version resource packs are being generated.");
+        PackPipeline.sparsifyGeneratedOverlays(output, generatedOverlayEntries);
+        PackTranslation.translateOutput(output);
         UnprotectedPackWriter.writeConfigured(output, packFolder);
         PackObfuscator.obfuscate(output);
-        PackPipeline.sparsifyGeneratedOverlays(output, generatedOverlayEntries);
 
         // Define which pack versions to generate
         versionManager.definePackVersions();
@@ -200,8 +202,13 @@ public class MultiVersionPackGenerator {
 
         MinecraftVersion minecraftVersion = new MinecraftVersion(packVersion.getMinecraftVersion());
         SemanticServerVersion target = minecraftVersion.toSemanticVersion();
-        boolean supportsSplitAtlas = PlatformCapabilities.supportsSplitItemAtlas(target);
-        byte[] itemsAtlasBytes = supportsSplitAtlas ? null : findMaterializedContent(materializedFiles, ITEMS_ATLAS_PATH);
+        int minimum = packVersion.getMinFormatInclusive();
+        int maximum = packVersion.getMaxFormatInclusive();
+        boolean customMetadata = isMcmetaGenerationDisabled();
+        JsonObject metadata = customMetadata
+                ? (originalMcmeta == null ? null : originalMcmeta.deepCopy())
+                : PackMcmetaUtils.createPackMcmeta(packVersion.getPackFormat(), minimum, maximum, originalMcmeta);
+        Set<String> excluded = metadata == null ? Set.of() : TranslationOverlays.restrictTo(metadata, minimum, maximum);
 
         // Create fresh VirtualFiles for this pack version
         List<VirtualFile> versionOutput = new java.util.ArrayList<>();
@@ -209,29 +216,21 @@ public class MultiVersionPackGenerator {
             if (isPackMcmeta(mFile.path)) {
                 continue;
             }
-            if (!supportsSplitAtlas && ITEMS_ATLAS_PATH.equals(mFile.path)) {
-                continue;
-            }
+            int slash = mFile.path.indexOf('/');
+            if (slash > 0 && excluded.contains(mFile.path.substring(0, slash))) continue;
+            if (maximum < 46 && isModernItemAsset(mFile.path)) continue;
             if (shouldExcludeGeneratedCoreShader(minecraftVersion, mFile.path, mFile.content)) {
                 continue;
             }
-            byte[] content = (!supportsSplitAtlas && BLOCKS_ATLAS_PATH.equals(mFile.path))
-                    ? AtlasGenerator.mergeSplitAtlasesForLegacyTarget(mFile.content, itemsAtlasBytes)
-                    : mFile.content;
-            // Create fresh InputStream for this pack version
-            java.io.ByteArrayInputStream freshStream = new java.io.ByteArrayInputStream(content);
+            java.io.ByteArrayInputStream freshStream = new java.io.ByteArrayInputStream(mFile.content);
             String path = mFile.path;
             String parentFolder = path.contains("/") ? path.substring(0, path.lastIndexOf("/")) : "";
             String name = path.contains("/") ? path.substring(path.lastIndexOf("/") + 1) : path;
             versionOutput.add(new VirtualFile(parentFolder, name, freshStream));
         }
 
-        if (isMcmetaGenerationDisabled()) {
-            addOriginalPackMcmeta(versionOutput, materializedFiles);
-        } else {
-            // Create pack.mcmeta for this version (preserving user customizations from the original)
-            versionOutput.add(createPackMcmeta(packVersion, originalMcmeta));
-        }
+        if (metadata != null) versionOutput.add(PackMcmetaUtils.toVirtualFile(metadata));
+        else addOriginalPackMcmeta(versionOutput, materializedFiles);
 
         TextureScrambler.applyIfEnabled(versionOutput, target);
 
@@ -255,30 +254,20 @@ public class MultiVersionPackGenerator {
         }
     }
 
-    private VirtualFile createPackMcmeta(PackVersion packVersion, JsonObject originalMcmeta) {
-        JsonObject mcmeta = PackMcmetaUtils.createPackMcmeta(
-            packVersion.getPackFormat(),
-            packVersion.getMinFormatInclusive(),
-            packVersion.getMaxFormatInclusive(),
-            originalMcmeta
-        );
-
-        return PackMcmetaUtils.toVirtualFile(mcmeta);
+    private static boolean isModernItemAsset(String path) {
+        PackPipeline.AssetPath asset = PackPipeline.splitAssetPath(path);
+        if (asset == null) return false;
+        String key = asset.path();
+        int namespaceEnd = key.indexOf('/', "assets/".length());
+        return key.equals("assets/minecraft/atlases/items.json")
+                || namespaceEnd >= 0 && key.startsWith("items/", namespaceEnd + 1);
     }
 
     private boolean writeLegacyPack(List<MaterializedFile> materializedFiles) {
         try {
-            boolean supportsSplitAtlas = PlatformCapabilities.supportsSplitItemAtlas(PlatformCapabilities.currentVersion());
-            byte[] itemsAtlasBytes = supportsSplitAtlas ? null : findMaterializedContent(materializedFiles, ITEMS_ATLAS_PATH);
             List<VirtualFile> legacyOutput = new java.util.ArrayList<>(materializedFiles.size());
             for (MaterializedFile mFile : materializedFiles) {
-                if (!supportsSplitAtlas && ITEMS_ATLAS_PATH.equals(mFile.path)) {
-                    continue;
-                }
-                byte[] content = (!supportsSplitAtlas && BLOCKS_ATLAS_PATH.equals(mFile.path))
-                        ? AtlasGenerator.mergeSplitAtlasesForLegacyTarget(mFile.content, itemsAtlasBytes)
-                        : mFile.content;
-                java.io.ByteArrayInputStream stream = new java.io.ByteArrayInputStream(content);
+                java.io.ByteArrayInputStream stream = new java.io.ByteArrayInputStream(mFile.content);
                 String path = mFile.path;
                 String parentFolder = path.contains("/") ? path.substring(0, path.lastIndexOf("/")) : "";
                 String name = path.contains("/") ? path.substring(path.lastIndexOf("/") + 1) : path;
@@ -294,15 +283,6 @@ public class MultiVersionPackGenerator {
             }
         }
         return false;
-    }
-
-    private byte[] findMaterializedContent(List<MaterializedFile> materializedFiles, String targetPath) {
-        for (MaterializedFile mFile : materializedFiles) {
-            if (targetPath.equals(mFile.path)) {
-                return mFile.content;
-            }
-        }
-        return null;
     }
 
     private boolean isPackMcmeta(String path) {

@@ -208,7 +208,7 @@ public final class PackAssetMerger {
             if (selector == null || !entry.getValue().isJsonObject() && !entry.getValue().isJsonArray()) continue;
 
             JsonArray conditions = new JsonArray();
-            if (!selector.isEmpty()) conditions.add(selector);
+            if (selector.size() > 0) conditions.add(selector);
             List<JsonObject> currentExclusions = new ArrayList<>(exclusions);
             currentExclusions.addAll(variantExclusions);
             currentExclusions.removeIf(exclusion -> disjointSelectors(selector, exclusion));
@@ -281,7 +281,7 @@ public final class PackAssetMerger {
 
     /** Returns the inverse of a blockstate condition, or null when it can never match. */
     private static JsonObject negateCondition(JsonObject condition) {
-        if (condition.isEmpty()) return null;
+        if (condition.size() == 0) return null;
 
         JsonArray alternatives = new JsonArray();
         for (var entry : condition.entrySet()) {
@@ -296,7 +296,7 @@ public final class PackAssetMerger {
                 inverse.addProperty(entry.getKey(), value.startsWith("!") ? value.substring(1) : "!" + value);
             }
             if (inverse == null) continue;
-            if (inverse.isEmpty()) return new JsonObject();
+            if (inverse.size() == 0) return new JsonObject();
             alternatives.add(inverse);
         }
         if (alternatives.isEmpty()) return null;
@@ -314,7 +314,7 @@ public final class PackAssetMerger {
             JsonObject inverse = negateCondition(value.getAsJsonObject());
             if (and) {
                 if (inverse == null) continue;
-                if (inverse.isEmpty()) return new JsonObject();
+                if (inverse.size() == 0) return new JsonObject();
                 terms.add(inverse);
             } else {
                 if (inverse == null) return null;
