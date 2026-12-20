@@ -31,8 +31,20 @@ public final class PackObfuscator {
     }
 
     public static void obfuscate(List<VirtualFile> output) {
+        obfuscate(output, configuredType(), true);
+    }
+
+    static Map<String, byte[]> obfuscate(Map<String, byte[]> files) {
+        Type type = configuredType();
+        if (type == Type.NONE) return files;
+        var output = PackMerger.virtualFiles(files);
+        obfuscate(output, type, true);
+        return PackPipeline.materialize(output);
+    }
+
+    private static Type configuredType() {
         Object rawType = Settings.PACK_OBFUSCATION_TYPE.getValue();
-        obfuscate(output, rawType == null ? null : rawType.toString(), true);
+        return Type.from(rawType == null ? null : rawType.toString());
     }
 
     static void obfuscate(List<VirtualFile> output, String rawType) {
@@ -40,11 +52,14 @@ public final class PackObfuscator {
     }
 
     static void obfuscate(List<VirtualFile> output, String rawType, boolean logSummary) {
-        Type type = Type.from(rawType);
+        obfuscate(output, Type.from(rawType), logSummary);
+    }
+
+    private static void obfuscate(List<VirtualFile> output, Type type, boolean logSummary) {
         if (type == Type.NONE || output == null || output.isEmpty()) return;
 
-        if (output.stream().anyMatch(file -> file.getPath().contains("/assets/"))) {
-            PackPipeline.processSnapshots(output, snapshot -> obfuscate(snapshot, rawType, logSummary));
+        if (output.stream().anyMatch(file -> !file.getPath().startsWith("assets/") && file.getPath().contains("/assets/"))) {
+            PackPipeline.processSnapshots(output, snapshot -> obfuscate(snapshot, type, logSummary));
             return;
         }
 

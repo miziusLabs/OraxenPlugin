@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.configs;
 
+import io.th0rgal.oraxen.pack.generation.MultiVersionPackValidator;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
@@ -75,12 +76,17 @@ public final class AppearanceMode {
         return false;
     }
 
-    /**
-     * Whether MODEL_DATA_FLOAT mode is enabled.
-     * Uses custom_model_data.floats[0] and generates assets/minecraft/items/&lt;material&gt;.json
-     * with minecraft:range_dispatch. Also sets integer CustomModelData on items.
-     */
+    /** Legacy clients need numeric IDs even when modern clients select items by name. */
+    public static boolean requiresNumericModelData() {
+        return MultiVersionPackValidator.isEnabled() || configuredModelDataFloat();
+    }
+
+    @Deprecated
     public static boolean isModelDataFloatEnabled() {
+        return requiresNumericModelData();
+    }
+
+    private static boolean configuredModelDataFloat() {
         // Check new key first
         Boolean newKey = toBoolOrNull(Settings.APPEARANCE_MODEL_DATA_FLOAT);
         if (newKey != null) {
@@ -135,14 +141,14 @@ public final class AppearanceMode {
      */
     public static void validateAndLogWarnings() {
         boolean modelDataIds = isModelDataIdsEnabled();
-        boolean modelDataFloat = isModelDataFloatEnabled();
+        boolean modelDataFloat = configuredModelDataFloat();
 
         if (modelDataIds && modelDataFloat) {
             Logs.logInfo("Both pack.generation.model-data.ids and pack.generation.model-data.float are enabled. " +
                     "Pack generation will include both dispatch modes for maximum compatibility with external plugins.");
         }
 
-        if (!isItemPropertiesEnabled() && !modelDataIds && !modelDataFloat) {
+        if (!isItemPropertiesEnabled() && !modelDataIds && !requiresNumericModelData()) {
             Logs.logWarning("No appearance system is enabled in settings.yml. " +
                     "Items will not have custom models on 1.21.4+. " +
                     "Enable at least one of pack.generation.model-definitions, pack.generation.model-data.ids, or pack.generation.model-data.float.");
@@ -160,7 +166,7 @@ public final class AppearanceMode {
 
     // Older servers only put numeric model data on stacks, even when the modern pack uses string IDs.
     static boolean shouldUseNumericDispatch() {
-        return VersionUtil.atOrAbove("1.21.4") ? isModelDataFloatEnabled() : Settings.MULTI_VERSION_PACKS.toBool();
+        return VersionUtil.atOrAbove("1.21.4") ? requiresNumericModelData() : MultiVersionPackValidator.isEnabled();
     }
 
     public static boolean shouldUseBothDispatchModes() {
@@ -172,7 +178,7 @@ public final class AppearanceMode {
      * True if either MODEL_DATA_IDS or MODEL_DATA_FLOAT is enabled.
      */
     public static boolean shouldGenerateVanillaItemDefinitions() {
-        return isModelDataIdsEnabled() || isModelDataFloatEnabled();
+        return isModelDataIdsEnabled() || requiresNumericModelData();
     }
 
     /**

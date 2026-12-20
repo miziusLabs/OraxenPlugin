@@ -18,6 +18,11 @@ public final class ItemModelMerger {
 
     public static Map<String, byte[]> convertLegacyLayer(Map<String, byte[]> active, Map<String, byte[]> lower,
             boolean mergeLowerModernDefinitions) {
+        return convertLegacyLayer(active, lower, mergeLowerModernDefinitions, false);
+    }
+
+    static Map<String, byte[]> convertLegacyLayer(Map<String, byte[]> active, Map<String, byte[]> lower,
+            boolean mergeLowerModernDefinitions, boolean translateFormats) {
         Map<String, byte[]> result = new LinkedHashMap<>(active);
         active.forEach((path, bytes) -> {
             if (!path.matches("assets/minecraft/models/item/[^/]+\\.json")) return;
@@ -31,7 +36,34 @@ public final class ItemModelMerger {
                 JsonObject baseline = baselineDefinition != null
                         ? fallbackBaseline(baselineDefinition)
                         : !mergeLowerModernDefinitions ? lowerModern : null;
-                JsonObject converted = convertLegacy(object(bytes), name, baseline);
+                JsonObject legacy = object(bytes);
+                if (translateFormats && baseline == null && legacy != null) {
+                    String modelPath = VanillaItemFormats.modelPath(name);
+                    // Hundreds of block items lost their item/ wrapper in 1.21.4. A pack
+                    // overriding that wrapper still needs an explicit item definition.
+                    if (modelPath != null && !modelPath.equals("item/" + name)) {
+                        baseline = new JsonObject();
+                        JsonObject model = VanillaItemFormats.fallback(name);
+                        // A vanilla wrapper may inherit another item wrapper that was
+                        // also removed, e.g. waxed_copper_bulb -> item/copper_bulb.
+                        String parent = AssetFormatTranslator.id(legacy, "parent");
+                        boolean removedParent = parent.startsWith("item/")
+                                && modelPath.equals(VanillaItemFormats.modelPath(parent.substring(5)))
+                                && !active.containsKey("assets/minecraft/models/" + parent + ".json")
+                                && !lower.containsKey("assets/minecraft/models/" + parent + ".json");
+                        if (!removedParent || legacy.has("textures") || legacy.has("elements") || legacy.has("display"))
+                            model.addProperty("model", "minecraft:item/" + name);
+                        baseline.add("model", model);
+                        if (!legacy.has("overrides")) result.put(modernPath, PackTranslation.bytes(baseline));
+                    } else if (legacy.has("overrides")) {
+                        JsonObject model = VanillaItemFormats.fallback(name);
+                        if (model != null) {
+                            baseline = new JsonObject();
+                            baseline.add("model", model);
+                        }
+                    }
+                }
+                JsonObject converted = convertLegacy(legacy, name, baseline);
                 if (converted != null) {
                     if (ownModern != null) converted = mergeDefinition(ownModern, converted, modernPath);
                     result.put(modernPath, converted.toString().getBytes(StandardCharsets.UTF_8));
@@ -121,8 +153,15 @@ public final class ItemModelMerger {
                     case "custom_model_data" -> "minecraft:custom_model_data";
                     case "damage" -> "minecraft:damage";
                     case "pull" -> itemName.equals("crossbow") ? "minecraft:crossbow/pull" : "minecraft:use_duration";
-                    case "pulling", "blocking" -> "minecraft:using_item";
+                    case "pulling", "blocking", "throwing", "tooting" -> "minecraft:using_item";
                     case "cast" -> "minecraft:fishing_rod/cast";
+                    case "broken", "damaged" -> "minecraft:" + predicate.getKey();
+                    case "charged", "firework" -> "minecraft:charge_type";
+                    case "brushing" -> "minecraft:use_cycle";
+                    case "filled" -> "minecraft:bundle/fullness";
+                    case "trim_type" -> "minecraft:trim_material";
+                    case "time" -> "minecraft:time";
+                    case "angle" -> "minecraft:compass";
                     default -> null;
                 };
                 if (property == null) {
@@ -130,13 +169,14 @@ public final class ItemModelMerger {
                     break;
                 }
                 java.math.BigDecimal threshold = predicate.getValue().getAsBigDecimal();
-                if (legacyCondition(property)) {
+                if (legacyCondition(property) || property.equals("minecraft:charge_type")) {
                     if (threshold.signum() <= 0) continue;
                     if (threshold.compareTo(java.math.BigDecimal.ONE) > 0) {
                         supported = false;
                         break;
                     }
-                    threshold = java.math.BigDecimal.ONE;
+                    threshold = predicate.getKey().equals("firework")
+                            ? java.math.BigDecimal.TWO : java.math.BigDecimal.ONE;
                 }
                 thresholds.merge(property, threshold, java.math.BigDecimal::max);
             }
@@ -160,7 +200,10 @@ public final class ItemModelMerger {
     private record LegacyRule(Map<String, java.math.BigDecimal> thresholds, JsonObject model) {}
 
     private static boolean legacyCondition(String property) {
-        return property.equals("minecraft:using_item") || property.equals("minecraft:fishing_rod/cast");
+        return switch (property) {
+            case "minecraft:using_item", "minecraft:fishing_rod/cast", "minecraft:broken", "minecraft:damaged" -> true;
+            default -> false;
+        };
     }
 
     private static JsonObject legacySelectors(List<LegacyRule> rules, List<String> properties, int index, JsonObject fallback) {
@@ -183,7 +226,37 @@ public final class ItemModelMerger {
         JsonObject unmatched = legacySelectors(legacyBranch(rules, property, null), properties, index + 1, fallback);
         JsonObject node = new JsonObject();
         node.addProperty("property", property);
-        if (legacyCondition(property)) {
+        if (property.equals("minecraft:trim_material")) {
+            JsonArray cases = new JsonArray();
+            for (int i = 0; i < VanillaItemFormats.LEGACY_TRIMS.size(); i++) {
+                var threshold = java.math.BigDecimal.valueOf(i + 1, 1);
+                JsonObject matched = legacySelectors(legacyBranch(rules, property, threshold), properties, index + 1, fallback);
+                if (matched.equals(unmatched)) continue;
+                JsonObject entry = new JsonObject();
+                entry.addProperty("when", "minecraft:" + VanillaItemFormats.LEGACY_TRIMS.get(i));
+                entry.add("model", matched);
+                cases.add(entry);
+            }
+            if (cases.isEmpty()) return unmatched;
+            node.addProperty("type", "minecraft:select");
+            node.add("cases", cases);
+            node.add("fallback", unmatched);
+        } else if (property.equals("minecraft:charge_type")) {
+            JsonArray cases = new JsonArray();
+            for (String charge : List.of("arrow", "rocket")) {
+                var threshold = charge.equals("rocket") ? java.math.BigDecimal.TWO : java.math.BigDecimal.ONE;
+                JsonObject matched = legacySelectors(legacyBranch(rules, property, threshold), properties, index + 1, fallback);
+                if (matched.equals(unmatched)) continue;
+                JsonObject entry = new JsonObject();
+                entry.addProperty("when", charge);
+                entry.add("model", matched);
+                cases.add(entry);
+            }
+            if (cases.isEmpty()) return unmatched;
+            node.addProperty("type", "minecraft:select");
+            node.add("cases", cases);
+            node.add("fallback", unmatched);
+        } else if (legacyCondition(property)) {
             JsonObject matched = legacySelectors(legacyBranch(rules, property, java.math.BigDecimal.ONE), properties, index + 1, fallback);
             if (matched.equals(unmatched)) return unmatched;
             node.addProperty("type", "minecraft:condition");
@@ -205,6 +278,12 @@ public final class ItemModelMerger {
             node.addProperty("type", "minecraft:range_dispatch");
             if (property.equals("minecraft:custom_model_data")) node.addProperty("index", 0);
             if (property.equals("minecraft:use_duration")) node.addProperty("scale", 0.05);
+            if (property.equals("minecraft:time")) node.addProperty("source", "daytime");
+            if (property.equals("minecraft:compass")) node.addProperty("target", "spawn");
+            if (property.equals("minecraft:use_cycle")) {
+                node.addProperty("period", 10);
+                node.addProperty("scale", 0.1);
+            }
             node.add("entries", entries);
             node.add("fallback", unmatched);
         }
@@ -260,7 +339,14 @@ public final class ItemModelMerger {
         result.remove("cases");
         result.remove("fallback");
         if (!result.has("index")) result.addProperty("index", 0);
+        for (String key : List.of("property", "type"))
+            result.addProperty(key, AssetFormatTranslator.id(model, key));
+        if (model.has("entries") && scale(model).signum() > 0) result.remove("scale");
         return result;
+    }
+
+    private static java.math.BigDecimal scale(JsonObject selector) {
+        return selector.has("scale") ? selector.get("scale").getAsBigDecimal() : java.math.BigDecimal.ONE;
     }
 
     public static JsonObject mergeModel(JsonObject higher, JsonObject lower) {
@@ -313,7 +399,14 @@ public final class ItemModelMerger {
                 for (JsonElement element : source.getAsJsonArray(key)) {
                     JsonObject entry = element.getAsJsonObject().deepCopy();
                     if (range) {
-                        if (seen.add(new JsonPrimitive(entry.get("threshold").getAsBigDecimal().stripTrailingZeros()))) entries.add(entry);
+                        // Thresholds are compared against the scaled input. Express both packs
+                        // in the higher priority selector's units before resolving collisions.
+                        var threshold = entry.get("threshold").getAsBigDecimal();
+                        if (source == lower && scale(lower).compareTo(scale(higher)) != 0) {
+                            threshold = threshold.multiply(scale(higher)).divide(scale(lower), java.math.MathContext.DECIMAL64);
+                            entry.addProperty("threshold", threshold);
+                        }
+                        if (seen.add(new JsonPrimitive(threshold.stripTrailingZeros()))) entries.add(entry);
                     } else {
                         JsonElement when = entry.get("when");
                         JsonArray values = new JsonArray();
@@ -392,30 +485,34 @@ public final class ItemModelMerger {
                 higher.getAsJsonObject("textures").entrySet().forEach(e -> textures.add(e.getKey(), e.getValue().deepCopy()));
                 result.add("textures", textures);
             }
-            List<JsonObject> overrides = new ArrayList<>();
-            for (JsonObject source : List.of(lower, higher)) if (source.has("overrides"))
-                for (JsonElement entry : source.getAsJsonArray("overrides"))
-                    if (entry.isJsonObject() && entry.getAsJsonObject().has("predicate")) {
-                        overrides.removeIf(existing -> existing.get("predicate").equals(entry.getAsJsonObject().get("predicate")));
-                        overrides.add(entry.getAsJsonObject().deepCopy());
-                    }
-            // Sorting by CMD threshold preserves legacy last-matching behavior for
-            // threshold-only rules. Compound and unconditional rules depend on their
-            // source order, so keep that order intact.
-            if (overrides.stream().allMatch(ItemModelMerger::hasOnlyCustomModelDataPredicate)) {
-                overrides.sort(Comparator.comparing(e -> e.getAsJsonObject("predicate")
-                        .get("custom_model_data").getAsBigDecimal()));
-            }
-            if (!overrides.isEmpty()) {
-                JsonArray array = new JsonArray();
-                overrides.forEach(array::add);
-                result.add("overrides", array);
-            }
+            JsonArray overrides = mergeOverrides(higher.getAsJsonArray("overrides"), lower.getAsJsonArray("overrides"));
+            if (!overrides.isEmpty()) result.add("overrides", overrides);
             return result;
         } catch (RuntimeException exception) {
             Logs.logWarning("Cannot merge malformed duplicate legacy item models<blue>" + pathContext(resourcePath) + "</blue>. Keeping the higher priority model.");
             return higher.deepCopy();
         }
+    }
+
+    static JsonArray mergeOverrides(JsonArray higher, JsonArray lower) {
+        List<JsonObject> overrides = new ArrayList<>();
+        for (JsonArray source : new JsonArray[]{lower, higher}) {
+            if (source == null) continue;
+            for (JsonElement entry : source) {
+                if (!(entry instanceof JsonObject rule) || !rule.has("predicate")) continue;
+                overrides.removeIf(existing -> existing.get("predicate").equals(rule.get("predicate")));
+                overrides.add(rule.deepCopy());
+            }
+        }
+        // Compound and unconditional predicates depend on source order. Only
+        // sort when every rule is a Custom Model Data threshold.
+        if (overrides.stream().allMatch(ItemModelMerger::hasOnlyCustomModelDataPredicate)) {
+            overrides.sort(Comparator.comparing(e -> e.getAsJsonObject("predicate")
+                    .get("custom_model_data").getAsBigDecimal()));
+        }
+        JsonArray result = new JsonArray();
+        overrides.forEach(result::add);
+        return result;
     }
 
     private static boolean hasOnlyCustomModelDataPredicate(JsonObject override) {

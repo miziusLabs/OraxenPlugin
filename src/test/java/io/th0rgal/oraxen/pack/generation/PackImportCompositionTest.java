@@ -710,6 +710,23 @@ class PackImportCompositionTest {
         assertEquals("minecraft:item/paper", itemAt(model, 0));
     }
 
+    @Test void mergesNormalizedBaseModelsIndependentlyOfGeneralDuplicateMerging() throws Exception {
+        settings.set(Settings.MERGE_DUPLICATES.getPath(), false);
+        settings.set(Settings.MERGE_ITEM_MODELS.getPath(), true);
+        Settings.invalidateCache();
+        String model = "assets/minecraft/models/item/paper.json";
+        String definition = "assets/minecraft/items/paper.json";
+        String high = """
+                {"parent":"item/generated","overrides":[{"predicate":{"custom_model_data":7},"model":"test:high"}]}
+                """;
+        var merger = new PackMerger(tempDir.toFile());
+        var files = contents(merger.mergeWithHigherPriorityFiles(List.of(
+                vfile(model, high), vfile("/assets//minecraft/models/item/paper.json", high.replace("7", "8")),
+                vfile(definition, modernItem("test:high")), vfile(definition, modernItem("test:low").replace("5", "6")))));
+        assertEquals(2, json(files, model).getAsJsonArray("overrides").size());
+        assertEquals(JsonParser.parseString(modernItem("test:high")), json(files, definition));
+    }
+
     @Test void malformedLocalItemDuplicatesKeepGeneratedFilesAndContinueMerging() throws Exception {
         settings.set(Settings.MERGE_DUPLICATES.getPath(), true);
         Settings.invalidateCache();

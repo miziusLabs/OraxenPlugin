@@ -11,9 +11,12 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.function.Supplier;
 
 public class VirtualFile implements Comparable<VirtualFile> {
@@ -37,6 +40,16 @@ public class VirtualFile implements Comparable<VirtualFile> {
     public VirtualFile(String parentFolder, String name, Supplier<InputStream> inputStreamSupplier) {
         this(parentFolder, name, (InputStream) null);
         this.inputStreamSupplier = inputStreamSupplier;
+    }
+
+    public static VirtualFile fromFile(String parentFolder, Path source) {
+        return new VirtualFile(parentFolder == null ? "" : parentFolder, source.getFileName().toString(), () -> {
+            try {
+                return Files.newInputStream(source);
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
+            }
+        });
     }
 
     public InputStream getInputStream() {

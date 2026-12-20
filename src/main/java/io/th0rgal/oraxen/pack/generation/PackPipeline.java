@@ -10,6 +10,7 @@ import io.th0rgal.oraxen.utils.logs.Logs;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,44 +22,22 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** Composes native additive resources. The first file has the highest priority. */
+/** Adapts event files to asset snapshots and removes redundant generated overlays. */
 final class PackPipeline {
     private PackPipeline() {}
 
-    static void mergeNativeFiles(List<VirtualFile> files, boolean mergeFonts) {
-        Map<String, JsonObject> merged = new LinkedHashMap<>();
-        for (int i = files.size() - 1; i >= 0; i--) {
-            VirtualFile file = files.get(i);
-            String path = file.getPath();
-            String type = PackAssetMerger.additiveType(path);
-            if (type.isEmpty() || (!mergeFonts && type.equals("font"))
-                    || !file.isJsonObject()) continue;
-            JsonObject higher = file.toJsonObject();
-            if (higher == null) continue;
-            if (type.equals("lang") && !validLocale(higher)) continue;
-            if (type.equals("equipment") && !PackAssetMerger.hasEquipmentLayers(higher)) continue;
-            JsonObject lower = merged.get(path);
-            merged.put(path, lower == null ? higher : PackAssetMerger.mergeJson(path, lower, higher));
-        }
-        List<VirtualFile> result = new ArrayList<>();
-        for (VirtualFile file : files) {
-            String path = file.getPath();
-            String type = PackAssetMerger.additiveType(path);
-            JsonObject json = merged.remove(path);
-            if (json != null) {
-                int slash = path.lastIndexOf('/');
-                result.add(new VirtualFile(path.substring(0, slash), path.substring(slash + 1),
-                        new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8))));
-            } else if (type.isEmpty() || (!mergeFonts && type.equals("font")) || !file.isJsonObject()) {
-                result.add(file);
+    /** Read one-shot event streams in priority order, keeping the first copy of each path. */
+    static Map<String, byte[]> materialize(List<VirtualFile> output) {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        for (VirtualFile file : output) {
+            try (InputStream input = file.getInputStream()) {
+                if (input == null) throw new IOException("Unreadable pack entry " + file.getPath());
+                if (!files.containsKey(file.getPath())) files.put(file.getPath(), input.readAllBytes());
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
             }
         }
-        files.clear();
-        files.addAll(result);
-    }
-
-    private static boolean validLocale(JsonObject locale) {
-        return locale.entrySet().stream().allMatch(entry -> entry.getValue().isJsonPrimitive());
+        return files;
     }
 
     static void processSnapshots(List<VirtualFile> files, Consumer<List<VirtualFile>> processor) {
@@ -76,10 +55,8 @@ final class PackPipeline {
                 continue;
             }
             String prefix = assetPath.prefix();
-            String path = assetPath.path();
-            int slash = path.lastIndexOf('/');
-            snapshots.computeIfAbsent(prefix, ignored -> new ArrayList<>()).add(new VirtualFile(
-                    path.substring(0, slash), path.substring(slash + 1), file.getInputStream()));
+            if (!prefix.isEmpty()) file.setPath(assetPath.path());
+            snapshots.computeIfAbsent(prefix, ignored -> new ArrayList<>()).add(file);
         }
         snapshots.forEach((prefix, snapshot) -> {
             processor.accept(prefix, snapshot);
@@ -106,14 +83,14 @@ final class PackPipeline {
     static void sparsifyGeneratedOverlays(List<VirtualFile> files, JsonArray generatedEntries) {
         if (files == null || files.isEmpty() || generatedEntries == null || generatedEntries.isEmpty()) return;
 
-        Map<String, long[]> generatedRanges = new LinkedHashMap<>();
+        Map<String, PackFormatRange> generatedRanges = new LinkedHashMap<>();
         for (JsonElement element : generatedEntries) {
             if (!element.isJsonObject()) continue;
             JsonObject entry = element.getAsJsonObject();
             if (!entry.has("directory") || !entry.get("directory").isJsonPrimitive()) continue;
             String directory = entry.get("directory").getAsString();
-            long[] range = PackMerger.range(entry);
-            if (range != null && range[0] <= range[1]) generatedRanges.put(directory, range);
+            PackFormatRange range = PackFormatRange.parse(entry);
+            if (range != null) generatedRanges.put(directory, range);
         }
         if (generatedRanges.isEmpty()) return;
 
@@ -140,7 +117,7 @@ final class PackPipeline {
                 JsonObject declaration = element.getAsJsonObject();
                 if (!declaration.has("directory") || !declaration.get("directory").isJsonPrimitive()) continue;
                 String directory = declaration.get("directory").getAsString();
-                long[] range = PackMerger.range(declaration);
+                PackFormatRange range = PackFormatRange.parse(declaration);
                 if (range != null) declarations.add(new OverlayDeclaration(directory, range));
             }
 
@@ -163,14 +140,14 @@ final class PackPipeline {
             }
 
             List<VirtualFile> redundantFiles = new ArrayList<>();
-            for (Map.Entry<String, long[]> generated : generatedRanges.entrySet()) {
+            for (Map.Entry<String, PackFormatRange> generated : generatedRanges.entrySet()) {
                 int declarationIndex = -1;
-                long targetFormat = generated.getValue()[0];
+                long targetFormat = generated.getValue().start();
                 for (int i = 0; i < declarations.size(); i++) {
                     OverlayDeclaration declaration = declarations.get(i);
                     if (!declaration.directory().equals(generated.getKey())) continue;
                     declarationIndex = i;
-                    targetFormat = declaration.range()[0];
+                    targetFormat = declaration.range().start();
                     break;
                 }
                 if (declarationIndex < 0) continue;
@@ -178,7 +155,7 @@ final class PackPipeline {
                 Map<String, byte[]> lowerPriorityAssets = new HashMap<>(baseAssets);
                 for (int i = 0; i < declarationIndex; i++) {
                     OverlayDeclaration lower = declarations.get(i);
-                    if (targetFormat < lower.range()[0] || targetFormat > lower.range()[1]) continue;
+                    if (!lower.range().contains(targetFormat)) continue;
                     Map<String, VirtualFile> lowerFiles = overlayAssets.get(lower.directory());
                     if (lowerFiles == null) continue;
                     for (Map.Entry<String, VirtualFile> asset : lowerFiles.entrySet())
@@ -214,5 +191,5 @@ final class PackPipeline {
         return content;
     }
 
-    private record OverlayDeclaration(String directory, long[] range) {}
+    private record OverlayDeclaration(String directory, PackFormatRange range) {}
 }

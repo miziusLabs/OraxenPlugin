@@ -90,8 +90,9 @@ class PackPipelineTest {
                 file("assets/minecraft/lang/en_us.json", "{\"shared\":\"local\"}"),
                 file("assets/minecraft/lang/en_us.json", "{\"shared\":\"import\",\"imported\":\"yes\"}"),
                 file("assets/example/lang/en_us.json", "{\"other\":\"retained\"}")));
-        PackPipeline.mergeNativeFiles(files, true);
+        mergeLocalFiles(files, true);
         assertEquals(2, files.size());
+        files.sort(null);
         JsonObject locale = PackAssetMerger.mergeJson("assets/minecraft/lang/locale.json", json("{\"shared\":\"global\",\"default\":\"yes\"}"),
                 files.getFirst().toJsonObject());
         assertEquals("local", locale.get("shared").getAsString());
@@ -106,7 +107,7 @@ class PackPipelineTest {
                 file("assets/minecraft/lang/en_us.json", "{\"shared\":\"local\"}"),
                 file("assets/minecraft/lang/en_us.json", "{\"imported\":\"yes\",\"broken\":{\"nested\":\"value\"}}")));
 
-        PackPipeline.mergeNativeFiles(files, true);
+        mergeLocalFiles(files, true);
 
         assertEquals(1, files.size());
         assertEquals(json("{\"shared\":\"local\"}"), files.getFirst().toJsonObject());
@@ -117,7 +118,7 @@ class PackPipelineTest {
         List<VirtualFile> files = new ArrayList<>(List.of(
                 file("assets/example/sounds.json", "{\"append\":{\"sounds\":[\"local\"]},\"reset\":{\"replace\":true,\"sounds\":[\"local\"]}}"),
                 file("assets/example/sounds.json", "{\"append\":{\"sounds\":[\"import\"]},\"reset\":{\"sounds\":[\"import\"]}}")));
-        PackPipeline.mergeNativeFiles(files, true);
+        mergeLocalFiles(files, true);
         assertEquals(1, files.size());
         JsonObject result = files.getFirst().toJsonObject();
         assertEquals(json("{\"sounds\":[\"import\",\"local\"]}"), result.get("append"));
@@ -129,7 +130,7 @@ class PackPipelineTest {
         List<VirtualFile> files = new ArrayList<>(List.of(
                 file("assets/minecraft/atlases/blocks.json", "{\"sources\":[{\"type\":\"filter\",\"pattern\":{\"path\":\"removed\"}}]}"),
                 file("assets/minecraft/atlases/blocks.json", "{\"sources\":[{\"type\":\"single\",\"resource\":\"example:removed\"}]}")));
-        PackPipeline.mergeNativeFiles(files, true);
+        mergeLocalFiles(files, true);
         var sources = files.getFirst().toJsonObject().getAsJsonArray("sources");
         assertEquals("single", sources.get(0).getAsJsonObject().get("type").getAsString());
         assertEquals("filter", sources.get(1).getAsJsonObject().get("type").getAsString());
@@ -143,7 +144,7 @@ class PackPipelineTest {
                     file(path, "{\"layers\":{\"wings\":[{\"texture\":\"test:wings\"}]}}"),
                     file(path, "{\"layers\":{\"humanoid\":[{\"texture\":\"test:base\"}]}}")));
 
-            PackPipeline.mergeNativeFiles(files, false);
+            mergeLocalFiles(files, false);
 
             assertEquals(1, files.size());
             assertEquals(json("""
@@ -157,8 +158,15 @@ class PackPipelineTest {
         String path = "assets/test/models/assets/demo/equipment/example.json";
         List<VirtualFile> files = new ArrayList<>(List.of(file(path, "{\"parent\":\"test:high\"}"),
                 file(path, "{\"parent\":\"test:low\"}")));
-        PackPipeline.mergeNativeFiles(files, true);
-        assertEquals(2, files.size());
+        mergeLocalFiles(files, true);
+        assertEquals(1, files.size());
+        assertEquals("test:high", files.getFirst().toJsonObject().get("parent").getAsString());
+    }
+
+    private static void mergeLocalFiles(List<VirtualFile> files, boolean mergeFonts) {
+        var entries = PackMerger.collectLocalFiles(files, new ArrayList<>(), mergeFonts);
+        files.clear();
+        files.addAll(PackMerger.virtualFiles(entries));
     }
 
     private static JsonObject json(String value) {
@@ -190,9 +198,9 @@ class PackPipelineTest {
         if (metadata == null || !metadata.has("overlays")) return active;
         for (var element : metadata.getAsJsonObject("overlays").getAsJsonArray("entries")) {
             JsonObject declaration = element.getAsJsonObject();
-            long[] range = PackMerger.range(declaration);
+            PackFormatRange range = PackFormatRange.parse(declaration);
             long formatValue = (long) format << 31;
-            if (range == null || formatValue < range[0] || formatValue > range[1]) continue;
+            if (range == null || !range.contains(formatValue)) continue;
             String prefix = declaration.get("directory").getAsString() + "/";
             for (var overlayFile : overlays.entrySet()) {
                 if (!overlayFile.getKey().startsWith(prefix)) continue;

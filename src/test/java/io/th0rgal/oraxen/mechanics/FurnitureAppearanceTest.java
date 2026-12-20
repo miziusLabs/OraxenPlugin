@@ -119,7 +119,7 @@ class FurnitureAppearanceTest extends MechanicTestSupport {
             versions.when(() -> VersionUtil.atOrAbove(anyString())).thenReturn(!mode.equals("legacy"));
             modes.when(AppearanceMode::isItemPropertiesEnabled).thenReturn(mode.equals("item_model"));
             modes.when(AppearanceMode::isModelDataIdsEnabled).thenReturn(mode.equals("strings"));
-            modes.when(AppearanceMode::isModelDataFloatEnabled).thenReturn(mode.equals("floats"));
+            modes.when(AppearanceMode::requiresNumericModelData).thenReturn(mode.equals("floats"));
             modelData.when(() -> ModelData.generateId("furniture/chair", Material.PAPER)).thenReturn(4321);
 
             FurnitureAppearance appearance = new FurnitureAppearance("chair", config, new Vector(2, 3, 4));

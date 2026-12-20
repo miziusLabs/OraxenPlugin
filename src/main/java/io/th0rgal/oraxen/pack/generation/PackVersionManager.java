@@ -14,22 +14,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * Manages multiple versions of resource packs for different Minecraft client versions.
  *
  * <p>The generated client groups and their format ranges live in
- * {@link #VERSION_DEFINITIONS}. Individual Minecraft versions are mapped into one
+ * {@link PackVariant}. Individual Minecraft versions are mapped into one
  * of those ranges by their resource pack format.</p>
  */
 public class PackVersionManager {
-
-    /**
-     * The two resource pack variants generated for supported clients.
-     * Order: representative mcVersion, packFormat, minFormatInclusive, maxFormatInclusive.
-     */
-    private static final Object[][] VERSION_DEFINITIONS = {
-        // mcVersion, format, minFormat, maxFormat
-        {"1.21.4", 46, 46, 999}, // 1.21.4 and newer
-        // Keep pack_format at 15 because 1.20/1.20.1 do not understand supported_formats.
-        // Clients on 1.20.2+ use the 15-45 range and accept the same legacy-model pack.
-        {"1.21.3", 15, 15, 45},  // 1.20 through 1.21.3
-    };
 
     private final Map<String, PackVersion> packVersions = new ConcurrentHashMap<>();
     private final File outputFolder;
@@ -73,14 +61,14 @@ public class PackVersionManager {
 
     /**
      * Defines the pack variants generated for the supported client groups.
-     * Reads from {@link #VERSION_DEFINITIONS} so the ranges are defined in exactly one place.
+     * Reads from {@link PackVariant} so the ranges are defined in exactly one place.
      * This should be called before generation starts.
      */
     public void definePackVersions() {
         packVersions.clear();
 
-        for (Object[] def : VERSION_DEFINITIONS) {
-            addPackVersion((String) def[0], (int) def[1], (int) def[2], (int) def[3]);
+        for (PackVariant variant : PackVariant.values()) {
+            addPackVersion(variant.version, variant.minimum, variant.minimum, variant.maximum);
         }
 
         logSuccess("Defined " + packVersions.size() + " pack versions for multi-version support");

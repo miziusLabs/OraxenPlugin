@@ -3,7 +3,6 @@ package io.th0rgal.oraxen.pack.generation;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.th0rgal.oraxen.api.OraxenItems;
-import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemBuilder;
 import io.th0rgal.oraxen.items.OraxenMeta;
 import io.th0rgal.oraxen.utils.VersionUtil;
@@ -608,7 +607,7 @@ public class VanillaItemDefinitionGenerator {
 
     private static boolean supportsShelfDisplayContext() {
         // Multi-version packs share item definitions between 1.21.4+ clients
-        return VersionUtil.atOrAbove("1.21.9") && !Settings.MULTI_VERSION_PACKS.toBool();
+        return VersionUtil.atOrAbove("1.21.9") && !MultiVersionPackValidator.isEnabled();
     }
 
     // =====================================================================

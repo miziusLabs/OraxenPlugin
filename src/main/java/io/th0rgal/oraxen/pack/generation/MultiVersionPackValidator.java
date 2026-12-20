@@ -4,8 +4,6 @@ import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.utils.PluginUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
-import java.util.Locale;
-
 /**
  * Validation utility for multi-version resource pack configuration.
  * Checks for incompatible settings and missing dependencies at startup.
@@ -13,6 +11,16 @@ import java.util.Locale;
 public final class MultiVersionPackValidator {
 
     private MultiVersionPackValidator() {
+    }
+
+    /** Item loading and pack generation must agree on the active mode, including on reload. */
+    public static boolean isEnabled() {
+        return Boolean.TRUE.equals(Settings.MULTI_VERSION_PACKS.toBool())
+                && Boolean.TRUE.equals(Settings.UPLOAD.toBool()) && !isSelfHosted();
+    }
+
+    private static boolean isSelfHosted() {
+        return "self-host".equalsIgnoreCase(Settings.UPLOAD_TYPE.toString());
     }
 
     /**
@@ -28,8 +36,7 @@ public final class MultiVersionPackValidator {
 
         boolean hasErrors = false;
 
-        String uploadType = Settings.UPLOAD_TYPE.toString().toLowerCase(Locale.ROOT);
-        if ("self-host".equals(uploadType)) {
+        if (isSelfHosted()) {
             Logs.logError("Multi-version packs are incompatible with 'self-host' upload type.");
             Logs.logError("Self-host can only serve a single pack file at /pack.zip");
             Logs.logError("Change 'pack.upload.type' to 'lobfile', 'polymath', 's3', or 'external' to use multi-version packs");

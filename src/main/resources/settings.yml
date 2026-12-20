@@ -133,7 +133,7 @@ pack:
       fonts: true # Merge duplicate font files; exclude originals from the final pack without deleting them.
       shaders: false # Experimental. Merge compatible core shader entry points in pack priority order.
       duplicates: true
-      item-base-models: false # Attempt to merge item base model JSONs, such as paper.json, without generating item configs.
+      item-base-models: false # Also merge vanilla base models when duplicates is false, such as paper.json, without generating item configs.
 
     # Applies to local pack files and imported contents, not uploaded ZIP containers.
     # Use / between folders. * matches within a name. ** matches across folders.

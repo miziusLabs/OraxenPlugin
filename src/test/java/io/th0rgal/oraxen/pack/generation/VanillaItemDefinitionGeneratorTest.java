@@ -193,6 +193,8 @@ class VanillaItemDefinitionGeneratorTest {
         ConfigsManager configs = mock(ConfigsManager.class);
         YamlConfiguration settings = new YamlConfiguration();
         settings.set(Settings.MULTI_VERSION_PACKS.getPath(), multiVersion);
+        settings.set(Settings.UPLOAD.getPath(), true);
+        settings.set(Settings.UPLOAD_TYPE.getPath(), "polymath");
         when(configs.getSettings()).thenReturn(settings);
         when(plugin.getConfigsManager()).thenReturn(configs);
         Settings.invalidateCache();

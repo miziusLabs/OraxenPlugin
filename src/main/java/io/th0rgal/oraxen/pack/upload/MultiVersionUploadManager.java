@@ -19,13 +19,14 @@ import org.bukkit.event.HandlerList;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Collection;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -34,65 +35,47 @@ import java.util.function.Supplier;
 public class MultiVersionUploadManager {
 
     private final OraxenPlugin plugin;
-    private MultiVersionPackSender packSender;
     private PackReceiver receiver;
-    private volatile boolean cancelled = false;
-    private PackVersionManager versionManager;
-
-    // Tracks SHA1 hashes from the previous upload to detect content changes.
-    // Only sends packs to online players when at least one pack version changed,
-    // matching the change-tracking behavior of UploadManager for single-pack mode.
-    private static final Object trackingLock = new Object();
-    private static Map<String, String> previousSHA1s = new HashMap<>();
-
-    // Last successful upload per Minecraft version, kept for versions whose next pack fails to build.
-    private final Map<String, PackVersion> lastUploads = new ConcurrentHashMap<>();
+    private final AtomicLong generation = new AtomicLong();
+    private volatile MultiVersionPackSender packSender;
 
     public MultiVersionUploadManager(OraxenPlugin plugin) {
         this.plugin = plugin;
     }
 
-    /**
-     * Uploads all pack versions and sends appropriate packs to online players.
-     *
-     * @param versionManager Pack version manager with all pack versions
-     * @param reload Whether this is a reload operation
-     * @param sendToPlayers Whether to send packs to online players
-     */
-    public void uploadAndSendToPlayers(PackVersionManager versionManager, boolean reload, boolean sendToPlayers) {
-        this.versionManager = versionManager;
-        cancelled = false;
+    @Deprecated
+    public void uploadAndSendToPlayers(PackVersionManager versions, boolean reload, boolean sendToPlayers) {
+        uploadAndSendToPlayers(versions, sendToPlayers);
+    }
 
-        if (!Settings.UPLOAD.toBool()) {
-            Logs.logWarning("Pack upload is disabled in settings");
-            return;
-        }
-
-        if (isSelfHost()) {
-            Logs.logError("SelfHost is incompatible with multi-version packs.");
+    public void uploadAndSendToPlayers(PackVersionManager versions, boolean sendToPlayers) {
+        if (!Settings.UPLOAD.toBool() || isSelfHost()) {
+            Logs.logWarning("Multi-version packs require upload to a provider other than self-host.");
             return;
         }
 
         PlayerVersionDetector.initialize();
-        registerReceiverIfNeeded();
-
+        long request = generation.incrementAndGet();
+        PackVersionManager previous = getVersionManager();
         SchedulerUtil.runTaskAsync(() -> {
             try {
-                if (cancelled) return;
-                UploadSummary summary = uploadAllVersions(versionManager);
-                if (cancelled) return;
-                if (summary.allCancelled()) {
-                    Logs.logWarning("Multi-version pack upload was cancelled by a plugin");
+                var uploads = uploadAllVersions(versions, previous, request);
+                if (request != generation.get()) return;
+                if (versions.getAllVersions().stream().noneMatch(version -> version.getPackSHA1() != null)) {
+                    Logs.logWarning("No multi-version downloads are available, keeping the current pack");
                     return;
                 }
-                boolean contentChanged = summary.contentChanged();
-                // Capture the parameter in a local so the lambda cannot observe a
-                // later overwrite of the `this.versionManager` instance field.
-                final PackVersionManager vm = versionManager;
-                SchedulerUtil.runTask(() -> distributePacksToPlayers(vm, sendToPlayers, contentChanged));
-            } catch (Exception e) {
-                Logs.logError("Failed to upload and send multi-version packs because <blue>" + e.getMessage() + "</blue>");
-                Logs.debug(e);
+                SchedulerUtil.runTask(() -> {
+                    if (request != generation.get()) return;
+                    publish(versions, sendToPlayers, uploads.changed());
+                    for (var provider : uploads.completed()) {
+                        if (request != generation.get()) return;
+                        new OraxenPackUploadEvent(provider).callEvent();
+                    }
+                });
+            } catch (Exception exception) {
+                Logs.logError("Failed to upload multi-version packs");
+                Logs.debug(exception);
             }
         });
     }
@@ -104,167 +87,79 @@ public class MultiVersionUploadManager {
         }
     }
 
-    private void distributePacksToPlayers(PackVersionManager vm, boolean sendToPlayers, boolean contentChanged) {
-        if (cancelled) return;
-
-        if (packSender != null) {
-            packSender.unregister();
+    private void publish(PackVersionManager versions, boolean sendToPlayers, Set<PackVersion> changed) {
+        // API readers and player dispatch both get the versions from this one sender.
+        MultiVersionPackSender previous = packSender;
+        MultiVersionPackSender sender = new MultiVersionPackSender(versions);
+        packSender = sender;
+        if (previous != null) previous.unregister();
+        plugin.setUploadManager(null);
+        registerReceiverIfNeeded();
+        if (!PackSender.isAnyDispatchEnabled()) return;
+        sender.register();
+        if (!sendToPlayers || changed.isEmpty()) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            SchedulerUtil.runForEntity(player, () -> {
+                if (packSender == sender) sender.sendIfChanged(player, changed);
+            });
         }
-        packSender = new MultiVersionPackSender(vm);
-
-        boolean shouldRegister = PackSender.isAnyDispatchEnabled();
-
-        if (shouldRegister) {
-            packSender.register();
-            if (sendToPlayers && PackSender.isAnyDispatchEnabled() && contentChanged) {
-                MultiVersionPackSender sender = packSender;
-                for (Player player : Bukkit.getOnlinePlayers()) {
-                    SchedulerUtil.runForEntity(player, () -> {
-                        if (!cancelled) sender.sendPack(player);
-                    });
-                }
-            }
-        }
-
-        Logs.logSuccess("Multi-version pack upload and distribution complete");
     }
 
-    /**
-     * Uploads all pack versions and checks if any content changed since the last upload.
-     * Versions whose pre-upload event is cancelled are skipped and keep no upload data.
-     * Versions whose ZIP failed to build are not uploaded and keep their previous upload data.
-     */
-    private UploadSummary uploadAllVersions(PackVersionManager versionManager) {
-        Collection<PackVersion> versions = versionManager.getAllVersions();
-        Logs.logInfo("Uploading <blue>" + versions.size() + "</blue> pack versions.");
+    private record Uploads(Set<PackVersion> changed, List<HostingProvider> completed) {}
 
-        Map<String, String> currentSHA1s = new HashMap<>();
-        HostingProvider firstProvider = HostingProviderFactory.createHostingProvider(false);
-        boolean createProviderPerVersion = firstProvider.requiresNewInstancePerUpload();
-        int versionIndex = 0;
-        int cancelledVersions = 0;
-        for (PackVersion packVersion : versions) {
-            if (cancelled) return UploadSummary.ABORTED;
-            if (packVersion.isBuildFailed()) {
-                keepPreviousUpload(packVersion);
-                String sha1Hex = packVersion.getPackSHA1Hex();
-                if (sha1Hex != null) currentSHA1s.put(packVersion.getMinecraftVersion(), sha1Hex);
+    private Uploads uploadAllVersions(PackVersionManager versions, PackVersionManager previous, long request) {
+        Set<PackVersion> changed = new HashSet<>();
+        List<HostingProvider> completed = new ArrayList<>();
+        HostingProvider provider = null;
+        for (PackVersion version : versions.getAllVersions()) {
+            if (request != generation.get()) break;
+            String name = version.getMinecraftVersion();
+            PackVersion prior = previous == null ? null : previous.getVersion(name);
+            if (version.isBuildFailed()) {
+                if (prior != null) version.copyUploadFrom(prior);
                 continue;
             }
             try {
-                HostingProvider provider = createProviderPerVersion && versionIndex++ > 0
-                        ? HostingProviderFactory.createHostingProvider(false)
-                        : firstProvider;
-                VersionUploadResult result = uploadPackVersion(packVersion, provider);
-                if (cancelled) return UploadSummary.ABORTED;
-                if (result == VersionUploadResult.CANCELLED) {
-                    cancelledVersions++;
+                if (!new OraxenPackPreUploadEvent().callEvent()) {
+                    Logs.logWarning("Skipped pack upload for Minecraft <blue>" + name + "</blue>, cancelled by a plugin");
                     continue;
                 }
-                String sha1Hex = packVersion.getPackSHA1Hex();
-                if (sha1Hex != null) {
-                    currentSHA1s.put(packVersion.getMinecraftVersion(), sha1Hex);
-                }
-            } catch (Exception e) {
-                Logs.logError("Failed to upload pack for <blue>" + packVersion.getMinecraftVersion() + "</blue> because <blue>" + e.getMessage() + "</blue>");
-                if (Settings.DEBUG.toBool()) {
-                    Logs.debug(e);
-                }
+                if (request != generation.get()) break;
+                if (provider == null || provider.requiresNewInstancePerUpload())
+                    provider = HostingProviderFactory.createHostingProvider(false);
+                if (!provider.uploadPack(version.getPackFile(), name)) throw new IOException("Upload failed");
+                if (request != generation.get()) break;
+
+                // A shared provider may overwrite its state on the next upload.
+                Supplier<String> url = provider.getPackURLSource();
+                byte[] hash = provider.getSHA1();
+                UUID id = provider.getPackUUID();
+                if (url == null || url.get() == null || hash == null || id == null)
+                    throw new IOException("Incomplete upload data");
+                HostingProvider snapshot = new HostingProviderSnapshot(url, hash.clone(), provider.getOriginalSHA1(), id);
+                version.setPackURLSource(url);
+                version.setPackSHA1(hash.clone());
+                version.setPackUUID(id);
+                if (prior == null || !Arrays.equals(hash, prior.getPackSHA1())) changed.add(version);
+                completed.add(snapshot);
+            } catch (Exception exception) {
+                if (prior != null) version.copyUploadFrom(prior);
+                Logs.logError("Failed to upload pack for <blue>" + name + "</blue>");
+                Logs.debug(exception);
             }
         }
-
-        if (!versions.isEmpty() && cancelledVersions == versions.size()) {
-            return new UploadSummary(true, false);
-        }
-
-        // Compare current SHA1s against previous to detect changes
-        boolean anyChanged;
-        synchronized (trackingLock) {
-            anyChanged = !Objects.equals(currentSHA1s, previousSHA1s);
-            previousSHA1s = currentSHA1s;
-        }
-
-        if (Settings.DEBUG.toBool()) {
-            Logs.logInfo("Multi-version pack content <blue>" + (anyChanged ? "changed" : "unchanged") + "</blue>");
-        }
-
-        return new UploadSummary(false, anyChanged);
-    }
-
-    private void keepPreviousUpload(PackVersion packVersion) {
-        PackVersion previous = lastUploads.get(packVersion.getMinecraftVersion());
-        if (previous != null) packVersion.copyUploadFrom(previous);
-        String recovery = packVersion.getPackURL() != null ? " The previous download URL was kept." : "";
-        Logs.logWarning("The pack upload for Minecraft <blue>" + packVersion.getMinecraftVersion() + "</blue> was skipped because its pack failed to build." + recovery);
-    }
-
-    private VersionUploadResult uploadPackVersion(PackVersion packVersion, HostingProvider provider) throws IOException {
-        if (cancelled) return VersionUploadResult.ABORTED;
-
-        if (!new OraxenPackPreUploadEvent().callEvent()) {
-            packVersion.setPackURL(null);
-            packVersion.setPackSHA1(null);
-            packVersion.setPackUUID(null);
-            lastUploads.remove(packVersion.getMinecraftVersion());
-            Logs.logWarning("Skipped pack upload for Minecraft <blue>" + packVersion.getMinecraftVersion() + "</blue>, cancelled by a plugin");
-            return VersionUploadResult.CANCELLED;
-        }
-        if (cancelled) return VersionUploadResult.ABORTED;
-        Logs.logInfo("Uploading the pack for Minecraft <blue>" + packVersion.getMinecraftVersion() + "</blue>.");
-
-        // Upload pack (provider calculates SHA-1 internally)
-        boolean success = provider.uploadPack(packVersion.getPackFile(), packVersion.getMinecraftVersion());
-        if (!success) {
-            throw new IOException("Failed to upload pack");
-        }
-        if (cancelled) return VersionUploadResult.ABORTED;
-
-        // Capture provider state NOW, before the next upload overwrites it.
-        Supplier<String> urlSource = provider.getPackURLSource();
-        byte[] sha1 = provider.getSHA1();
-        UUID uuid = provider.getPackUUID();
-
-        packVersion.setPackURLSource(urlSource);
-        packVersion.setPackSHA1(sha1);
-        packVersion.setPackUUID(uuid);
-        lastUploads.put(packVersion.getMinecraftVersion(), packVersion);
-
-        // Snapshot the provider so the event exposes this upload's data,
-        // not whatever the shared provider holds when the main thread processes it.
-        HostingProvider snapshot = new HostingProviderSnapshot(urlSource, sha1, provider.getOriginalSHA1(), uuid);
-        OraxenPackUploadEvent uploadEvent = new OraxenPackUploadEvent(snapshot);
-        SchedulerUtil.runTask(uploadEvent::callEvent);
-
-        Logs.logSuccess("The pack for Minecraft <blue>" + packVersion.getMinecraftVersion() + "</blue> was uploaded to <blue>" + urlSource.get() + "</blue>.");
-        return VersionUploadResult.UPLOADED;
-    }
-
-    private enum VersionUploadResult { UPLOADED, CANCELLED, ABORTED }
-
-    private record UploadSummary(boolean allCancelled, boolean contentChanged) {
-        static final UploadSummary ABORTED = new UploadSummary(false, false);
+        return new Uploads(changed, completed);
     }
 
     /** Immutable snapshot of a {@link HostingProvider}'s state at a point in time. */
-    private static final class HostingProviderSnapshot implements HostingProvider {
-        private final Supplier<String> packURL;
-        private final byte[] sha1;
-        private final String originalSHA1;
-        private final UUID packUUID;
-
-        HostingProviderSnapshot(Supplier<String> packURL, byte[] sha1, String originalSHA1, UUID packUUID) {
-            this.packURL = packURL;
-            this.sha1 = sha1;
-            this.originalSHA1 = originalSHA1;
-            this.packUUID = packUUID;
-        }
-
+    private record HostingProviderSnapshot(Supplier<String> packURL, byte[] sha1, String originalSHA1,
+                                           UUID packUUID) implements HostingProvider {
         @Override public boolean uploadPack(File resourcePack) {
             throw new UnsupportedOperationException("Snapshot provider is read-only");
         }
         @Override public String getPackURL() { return packURL.get(); }
         @Override public Supplier<String> getPackURLSource() { return packURL; }
-        @Override public byte[] getSHA1() { return sha1; }
+        @Override public byte[] getSHA1() { return sha1.clone(); }
         @Override public String getOriginalSHA1() { return originalSHA1; }
         @Override public UUID getPackUUID() { return packUUID; }
     }
@@ -279,17 +174,16 @@ public class MultiVersionUploadManager {
     }
 
     public PackVersionManager getVersionManager() {
-        return versionManager;
+        var sender = packSender;
+        return sender == null ? null : sender.getVersionManager();
     }
 
     public void unregister() {
-        cancelled = true;
+        generation.incrementAndGet();
         if (packSender != null) {
             packSender.unregister();
             packSender = null;
         }
-
-        versionManager = null;
 
         if (receiver != null) {
             HandlerList.unregisterAll(receiver);

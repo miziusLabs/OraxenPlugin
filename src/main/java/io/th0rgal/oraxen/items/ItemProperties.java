@@ -272,7 +272,7 @@ public final class ItemProperties {
         if (modern) {
             if (AppearanceMode.isItemPropertiesEnabled()) applyItemModelComponent(item);
             if (AppearanceMode.isModelDataIdsEnabled()) applyModelDataIds(item);
-            if (!AppearanceMode.isModelDataFloatEnabled()) return;
+            if (!AppearanceMode.requiresNumericModelData()) return;
         }
         if (oraxenMeta.isExcludedFromPredicates()) return;
         Integer customModelData = resolveCustomModelData();

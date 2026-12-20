@@ -3,7 +3,7 @@ package io.th0rgal.oraxen.items;
 import io.th0rgal.oraxen.compatibilities.provided.ecoitems.WrappedEcoItem;
 import io.th0rgal.oraxen.compatibilities.provided.mmoitems.WrappedMMOItem;
 import io.th0rgal.oraxen.compatibilities.provided.mythiccrucible.WrappedCrucibleItem;
-import io.th0rgal.oraxen.configs.Settings;
+import io.th0rgal.oraxen.pack.generation.MultiVersionPackValidator;
 import io.th0rgal.oraxen.utils.OraxenYaml;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import org.bukkit.Material;
@@ -79,7 +79,7 @@ public final class ItemLoader {
     }
 
     public static boolean supportsItemDefinitions() {
-        return VersionUtil.atOrAbove("1.21.4") || Settings.MULTI_VERSION_PACKS.toBool();
+        return VersionUtil.atOrAbove("1.21.4") || MultiVersionPackValidator.isEnabled();
     }
 
     public boolean usesMMOItems() {
