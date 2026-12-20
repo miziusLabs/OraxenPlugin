@@ -3,11 +3,14 @@ package io.th0rgal.oraxen.api;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.configs.Message;
 import io.th0rgal.oraxen.fonts.FontManager;
+import io.th0rgal.oraxen.pack.generation.PackVariant;
 import io.th0rgal.oraxen.pack.generation.ResourcePack;
 import io.th0rgal.oraxen.pack.upload.UploadManager;
 import io.th0rgal.oraxen.sounds.SoundManager;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.VirtualFile;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -33,8 +36,19 @@ public class OraxenPack {
         }
     }
 
+    /** Returns the default resource pack, which is the combined ZIP in multi-version mode. */
     public static File getPack() {
         return OraxenPlugin.get().getResourcePack().getFile();
+    }
+
+    /**
+     * Returns the local ZIP generated for a client group, independent of upload status.
+     *
+     * @return the requested ZIP, or {@code null} in single-pack mode or if the ZIP is unavailable
+     */
+    @Nullable
+    public static File getPack(@NotNull PackVariant variant) {
+        return OraxenPlugin.get().getResourcePack().getFile(variant);
     }
 
     public static void uploadPack() {

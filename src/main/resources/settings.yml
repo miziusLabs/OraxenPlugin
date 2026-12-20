@@ -87,7 +87,6 @@ experimental:
 
 pack:
   output:
-    combined-pack: true # In multi-version mode, also write the combined ZIP. If false, the API returns the server version.
     unprotected-location: "" # Optional readable ZIP before obfuscation. Keep outside plugins/Oraxen/pack.
     location: "plugins/Oraxen/pack/pack.zip" # The path where the resource pack gets generated to.
     excluded-file-extensions: [] # Filename suffixes excluded from the final ZIP, such as [.psd]. Exact entries png and json are ignored.

@@ -19,22 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class PackVersionManager {
 
-    private enum PackVariant {
-        // 1.20.1 reads only pack_format, so use the first supported format for each download.
-        LEGACY("1.21.3", 15, 45),
-        MODERN("1.21.4", 46, 999);
-
-        final String version;
-        final int minimum;
-        final int maximum;
-
-        PackVariant(String version, int minimum, int maximum) {
-            this.version = version;
-            this.minimum = minimum;
-            this.maximum = maximum;
-        }
-    }
-
     private final Map<String, PackVersion> packVersions = new ConcurrentHashMap<>();
     private final File outputFolder;
     private final String packName;

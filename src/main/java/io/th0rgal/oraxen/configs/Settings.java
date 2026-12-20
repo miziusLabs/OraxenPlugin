@@ -78,7 +78,6 @@ public enum Settings {
     GENERATE("pack.generation.generate"),
     UNPROTECTED_PACK_LOCATION("pack.output.unprotected-location"),
     PACK_LOCATION("pack.output.location"),
-    COMBINED_PACK("pack.output.combined-pack"),
     GENERATE_MCMETA("pack.generation.mcmeta"),
     MULTI_VERSION_PACKS("pack.generation.multi-version-packs"),
     EXCLUDED_FILE_EXTENSIONS("pack.output.excluded-file-extensions"),

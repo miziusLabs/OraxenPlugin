@@ -26,6 +26,8 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.imageio.ImageIO;
 import java.awt.AlphaComposite;
@@ -53,7 +55,7 @@ public class ResourcePack {
     private ComponentArmorModels componentArmorModels;
     private static final File packFolder = new File(OraxenPlugin.get().getDataFolder(), "pack");
     private static final Set<String> LEGACY_SHADER_OVERLAY_DIRECTORIES = Set.of("overlay_1_21_6_plus", "overlay_1_21_4_5");
-    private volatile File pack = PackOutputLocation.defaultFile(packFolder);
+    private volatile Archives published = new Archives(PackOutputLocation.defaultFile(packFolder), null);
     private final SoundGenerator soundGenerator = new SoundGenerator();
     private PackFileCollector fileCollector;
     private PackExclusions packExclusions;
@@ -220,13 +222,13 @@ public class ResourcePack {
 
     private void publish(Archives archives) {
         var plugin = OraxenPlugin.get();
-        if (archives.file() != null) usePackFile(archives);
-        if (archives.versions() != null) {
-            uploadVersions(archives.versions(), plugin.getUploadManager() != null);
+        if (archives.file() == null && archives.versions() == null) {
+            Logs.logWarning("Skipped resource pack upload, players keep the previous pack");
             return;
         }
-        if (archives.file() == null) {
-            Logs.logWarning("Skipped resource pack upload, players keep the previous pack");
+        publishArchives(archives);
+        if (archives.versions() != null) {
+            uploadVersions(archives.versions(), plugin.getUploadManager() != null);
             return;
         }
         plugin.setMultiVersionUploadManager(null);
@@ -392,11 +394,15 @@ public class ResourcePack {
             output.removeIf(file -> excludedExtensions.stream().anyMatch(file.getPath()::endsWith));
     }
 
-    /** Switches to the newly written pack and deletes the previous one if the output location changed. */
-    private void usePackFile(Archives archives) {
+    /** Publish successful client downloads even if writing the combined ZIP failed. */
+    private void publishArchives(Archives archives) {
         File packFile = archives.file();
-        File previous = pack;
-        pack = packFile;
+        File previous = published.file();
+        if (packFile == null) {
+            published = new Archives(previous, archives.versions());
+            return;
+        }
+        published = archives;
         if (archives.versions() != null && archives.versions().getAllVersions().stream()
                 .anyMatch(version -> version.getPackFile().equals(previous))) return;
         try {
@@ -711,7 +717,17 @@ public class ResourcePack {
     }
 
     public File getFile() {
-        return pack;
+        return published.file();
+    }
+
+    @Nullable
+    public File getFile(@NotNull PackVariant variant) {
+        PackVersionManager versions = published.versions();
+        if (versions == null) return null;
+        PackVersion version = versions.getVersion(variant.version);
+        if (version == null || version.isBuildFailed()) return null;
+        File file = version.getPackFile();
+        return file.isFile() ? file : null;
     }
 
     public File getPackFolder() {

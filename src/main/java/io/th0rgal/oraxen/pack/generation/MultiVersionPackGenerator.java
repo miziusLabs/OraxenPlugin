@@ -22,7 +22,7 @@ import java.util.Set;
 /**
  * Builds both client downloads from the same post-event assets. Each ZIP gets
  * its own metadata, applicable overlays and fresh streams for texture processing.
- * The API defaults to a combined ZIP and can reuse the server download.
+ * The combined ZIP remains available to existing API callers.
  */
 public class MultiVersionPackGenerator {
 
@@ -95,13 +95,7 @@ public class MultiVersionPackGenerator {
             Logs.logWarning("Generated <blue>" + successCount + "</blue>/<blue>" + versions.size() + "</blue> pack versions (<blue>" + (versions.size() - successCount) + "</blue> failed)");
         }
 
-        PackVersion server = versionManager.getServerPackVersion();
-        File file = null;
-        if (!Boolean.FALSE.equals(Settings.COMBINED_PACK.getValue())) {
-            if (writeCombinedPack(files)) file = combinedPackFile;
-        } else if (server != null && !server.isBuildFailed()) {
-            file = server.getPackFile();
-        }
+        File file = writeCombinedPack(files) ? combinedPackFile : null;
         return new ResourcePack.Archives(file, versionManager);
     }
 
