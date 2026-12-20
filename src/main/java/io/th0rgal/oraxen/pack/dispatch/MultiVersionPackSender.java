@@ -5,9 +5,11 @@ import io.th0rgal.oraxen.pack.generation.PackVersion;
 import io.th0rgal.oraxen.pack.generation.PackVersionManager;
 import io.th0rgal.oraxen.utils.MinecraftRelease;
 import io.th0rgal.oraxen.utils.logs.Logs;
+import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -21,10 +23,28 @@ public class MultiVersionPackSender extends PackSender {
         this.versionManager = versionManager;
     }
 
+    public PackVersionManager getVersionManager() {
+        return versionManager;
+    }
+
+    public void sendIfChanged(Player player, Set<PackVersion> changed) {
+        if (!PackDispatchFilter.canSendPack(player)) return;
+        var version = selectVersion(PlayerVersionDetector.getPlayerProtocolVersion(player), player.getName());
+        if (version != null && changed.contains(version)) sendPack(player, download(version, player.getName()));
+    }
+
     @Override
     @Nullable
     protected SendablePack selectPack(Supplier<Integer> protocolSupplier, String target) {
-        Integer protocolVersion = protocolSupplier.get();
+        PackVersion version = selectVersion(protocolSupplier.get(), target);
+        return version == null ? null : download(version, target);
+    }
+
+    private static SendablePack download(PackVersion version, String target) {
+        return SendablePack.of(version.getPackUUID(), version.getPackURL(), version.getPackSHA1(), target);
+    }
+
+    private PackVersion selectVersion(Integer protocolVersion, String target) {
         PackVersion preferred = protocolVersion != null ? versionManager.findBestVersionForProtocol(protocolVersion) : null;
         if (preferred == null) {
             if (protocolVersion != null) {
@@ -44,7 +64,7 @@ public class MultiVersionPackSender extends PackSender {
             Logs.logInfo("Sending the <blue>" + packVersion.getMinecraftVersion() + "</blue> pack to <blue>" + target + "</blue> using protocol <blue>" + protocolVersion + "</blue>.");
         }
 
-        return SendablePack.of(packVersion.getPackUUID(), packVersion.getPackURL(), packVersion.getPackSHA1(), target);
+        return packVersion;
     }
 
     private PackVersion resolveSendableVersion(PackVersion preferred, Integer protocolVersion) {

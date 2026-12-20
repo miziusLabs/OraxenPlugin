@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
+import static io.th0rgal.oraxen.pack.generation.AssetFormatTranslator.id;
 
 /** Moves that change the file location but retain the same texture coordinates. */
 final class TextureFormatRules {
@@ -32,14 +32,15 @@ final class TextureFormatRules {
 
     private TextureFormatRules() {}
 
-    static void addAliases(Map<String, byte[]> files) {
+    static void addAliases(PackTranslation.Layer layer) {
+        var files = layer.files();
         for (String path : List.copyOf(files.keySet())) {
             int start = path.indexOf("/textures/");
             if (start >= 0 && path.endsWith(".png")) {
                 String prefix = path.substring(0, start + "/textures/".length());
                 String name = path.substring(prefix.length(), path.length() - 4);
                 String other = counterpart(name);
-                if (other != null) copy(files, path, prefix + other + ".png");
+                if (other != null) layer.alias(path, prefix + other + ".png");
             } else if (path.contains("/atlases/") && path.endsWith(".json")) {
                 JsonObject atlas = PackMerger.object(files.get(path));
                 if (atlas != null) palettes(atlas, (object, key) -> {
@@ -52,16 +53,11 @@ final class TextureFormatRules {
                     String base = path.substring(0, path.indexOf("assets/")) + "assets/" + namespace + "/textures/";
                     String old = base + texture + ".png";
                     String modern = base + "palettes/" + texture + ".png";
-                    if (files.containsKey(old)) copy(files, old, modern);
-                    else if (files.containsKey(modern)) copy(files, modern, old);
+                    if (files.containsKey(old)) layer.alias(old, modern);
+                    else if (files.containsKey(modern)) layer.alias(modern, old);
                 });
             }
         }
-    }
-
-    private static void copy(Map<String, byte[]> files, String path, String other) {
-        if (files.putIfAbsent(other, files.get(path)) != null) return;
-        if (files.containsKey(path + ".mcmeta")) files.putIfAbsent(other + ".mcmeta", files.get(path + ".mcmeta"));
     }
 
     private static String counterpart(String name) {

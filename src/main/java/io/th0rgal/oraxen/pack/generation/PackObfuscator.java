@@ -31,16 +31,20 @@ public final class PackObfuscator {
     }
 
     public static void obfuscate(List<VirtualFile> output) {
-        obfuscateConfigured(output);
+        obfuscate(output, configuredType(), true);
     }
 
-    /** Returns whether callers need to refresh their cached paths and bytes. */
-    static boolean obfuscateConfigured(List<VirtualFile> output) {
-        Object rawType = Settings.PACK_OBFUSCATION_TYPE.getValue();
-        Type type = Type.from(rawType == null ? null : rawType.toString());
-        if (type == Type.NONE) return false;
+    static Map<String, byte[]> obfuscate(Map<String, byte[]> files) {
+        Type type = configuredType();
+        if (type == Type.NONE) return files;
+        var output = PackMerger.virtualFiles(files);
         obfuscate(output, type, true);
-        return true;
+        return PackPipeline.materialize(output);
+    }
+
+    private static Type configuredType() {
+        Object rawType = Settings.PACK_OBFUSCATION_TYPE.getValue();
+        return Type.from(rawType == null ? null : rawType.toString());
     }
 
     static void obfuscate(List<VirtualFile> output, String rawType) {
@@ -54,7 +58,7 @@ public final class PackObfuscator {
     private static void obfuscate(List<VirtualFile> output, Type type, boolean logSummary) {
         if (type == Type.NONE || output == null || output.isEmpty()) return;
 
-        if (output.stream().anyMatch(file -> file.getPath().contains("/assets/"))) {
+        if (output.stream().anyMatch(file -> !file.getPath().startsWith("assets/") && file.getPath().contains("/assets/"))) {
             PackPipeline.processSnapshots(output, snapshot -> obfuscate(snapshot, type, logSummary));
             return;
         }

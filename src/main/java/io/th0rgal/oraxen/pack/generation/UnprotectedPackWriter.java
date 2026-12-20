@@ -15,6 +15,8 @@ import java.nio.file.attribute.FileTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.Map;
+import java.util.function.Supplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -25,11 +27,19 @@ final class UnprotectedPackWriter {
     }
 
     static void writeConfigured(List<VirtualFile> output, File packFolder) {
+        writeConfigured(() -> output, packFolder);
+    }
+
+    static void writeConfigured(Map<String, byte[]> files, File packFolder) {
+        writeConfigured(() -> PackMerger.virtualFiles(files), packFolder);
+    }
+
+    private static void writeConfigured(Supplier<List<VirtualFile>> output, File packFolder) {
         Object location = Settings.UNPROTECTED_PACK_LOCATION.getValue();
         if (location == null || location.toString().isBlank()) return;
 
         try {
-            write(Path.of(location.toString()), output, packFolder);
+            write(Path.of(location.toString()), output.get(), packFolder);
         } catch (IOException | RuntimeException exception) {
             Logs.logWarning("Failed to write unprotected resource pack because <blue>" + exception.getMessage() + "</blue>");
         }

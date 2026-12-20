@@ -2,8 +2,6 @@ package io.th0rgal.oraxen.pack.generation;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import io.th0rgal.oraxen.OraxenPlugin;
-import io.th0rgal.oraxen.api.events.OraxenPackGeneratedEvent;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.utils.MinecraftVersion;
 import io.th0rgal.oraxen.utils.HashUtils;
@@ -24,15 +22,14 @@ import java.util.Set;
 /**
  * Builds both client downloads from the same post-event assets. Each ZIP gets
  * its own metadata, applicable overlays and fresh streams for texture processing.
- * The unsuffixed ZIP remains available to API callers.
+ * The API defaults to a combined ZIP and can reuse the server download.
  */
 public class MultiVersionPackGenerator {
 
     private static final MinecraftVersion GENERATED_CORE_SHADER_MIN_VERSION = new MinecraftVersion("1.21.4");
 
     private final File packFolder;
-    private final File apiPack;
-    private final PackVersionManager versionManager;
+    private final File combinedPackFile;
     private final Map<String, String> generatedCoreShaderHashes;
 
     public MultiVersionPackGenerator(File packFolder) {
@@ -43,48 +40,40 @@ public class MultiVersionPackGenerator {
         this(packFolder, PackOutputLocation.defaultFile(packFolder), generatedCoreShaderHashes);
     }
 
-    MultiVersionPackGenerator(File packFolder, File apiPack, Map<String, String> generatedCoreShaderHashes) {
+    MultiVersionPackGenerator(File packFolder, File combinedPackFile, Map<String, String> generatedCoreShaderHashes) {
         this.packFolder = packFolder;
-        this.apiPack = apiPack;
-        String packName = apiPack.equals(PackOutputLocation.defaultFile(packFolder))
-                ? "pack" : PackOutputLocation.packName(apiPack);
-        this.versionManager = new PackVersionManager(apiPack.getParentFile(), packName);
+        this.combinedPackFile = combinedPackFile;
         this.generatedCoreShaderHashes = Map.copyOf(generatedCoreShaderHashes);
     }
 
-    /**
-     * Generates multiple resource pack versions.
-     * Each version will have a different pack.mcmeta with appropriate pack_format.
-     *
-     * @param output Virtual files to include in all pack versions
-     * @param switchingFromSinglePack true if switching from single-pack mode (treat as reload)
-     * @return whether the unsuffixed ZIP was written
-     */
+    /** @deprecated Use ResourcePack.generate() to include source priority and translation history. */
+    @Deprecated
     public boolean generateMultipleVersions(List<VirtualFile> output, boolean switchingFromSinglePack) {
         return generateMultipleVersions(output, switchingFromSinglePack, new JsonArray());
     }
 
+    /** @deprecated Use ResourcePack.generate() for the full build and upload lifecycle. */
+    @Deprecated
     public boolean generateMultipleVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries) {
-        OraxenPackGeneratedEvent event = new OraxenPackGeneratedEvent(output);
-        event.callEvent();
-        return writeVersions(event.getOutput(), switchingFromSinglePack, generatedOverlayEntries, new PackTranslation());
+        var archives = writeVersions(ResourcePack.fireGeneratedEvent(output), generatedOverlayEntries, new PackTranslation());
+        SchedulerUtil.runTask(() -> ResourcePack.uploadVersions(archives.versions(), switchingFromSinglePack));
+        return archives.file() != null;
     }
 
-    boolean writeVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries,
-                          PackTranslation translation) {
+    ResourcePack.Archives writeVersions(List<VirtualFile> output, JsonArray generatedOverlayEntries, PackTranslation translation) {
         Logs.logInfo("The multi-version resource packs are being generated.");
         PackPipeline.sparsifyGeneratedOverlays(output, generatedOverlayEntries);
         Map<String, byte[]> files = PackPipeline.materialize(output);
         JsonObject originalMcmeta = readMetadata(files);
         Set<String> legacyOnly = translation.translateOutput(files, originalMcmeta);
-        output.clear();
-        output.addAll(PackMerger.virtualFiles(files));
-        UnprotectedPackWriter.writeConfigured(output, packFolder);
-        if (PackObfuscator.obfuscateConfigured(output)) files = PackPipeline.materialize(output);
+        UnprotectedPackWriter.writeConfigured(files, packFolder);
+        files = PackObfuscator.obfuscate(files);
 
+        String packName = combinedPackFile.equals(PackOutputLocation.defaultFile(packFolder))
+                ? "pack" : PackOutputLocation.packName(combinedPackFile);
+        var versionManager = new PackVersionManager(combinedPackFile.getParentFile(), packName);
         versionManager.definePackVersions();
         versionManager.setServerPackVersion(MinecraftVersion.getCurrentVersion().getVersion());
-        boolean apiPackWritten = writeApiPack(files);
         Collection<PackVersion> versions = versionManager.getAllVersions();
         int successCount = 0;
         for (PackVersion packVersion : versions) {
@@ -106,9 +95,14 @@ public class MultiVersionPackGenerator {
             Logs.logWarning("Generated <blue>" + successCount + "</blue>/<blue>" + versions.size() + "</blue> pack versions (<blue>" + (versions.size() - successCount) + "</blue> failed)");
         }
 
-        // Upload and send packs to players
-        uploadAndSendPacks(switchingFromSinglePack);
-        return apiPackWritten;
+        PackVersion server = versionManager.getServerPackVersion();
+        File file = null;
+        if (!Boolean.FALSE.equals(Settings.COMBINED_PACK.getValue())) {
+            if (writeCombinedPack(files)) file = combinedPackFile;
+        } else if (server != null && !server.isBuildFailed()) {
+            file = server.getPackFile();
+        }
+        return new ResourcePack.Archives(file, versionManager);
     }
 
     private void generatePackVersion(PackVersion packVersion, Map<String, byte[]> files,
@@ -178,14 +172,14 @@ public class MultiVersionPackGenerator {
                 || namespaceEnd >= 0 && key.startsWith("items/", namespaceEnd + 1);
     }
 
-    private boolean writeApiPack(Map<String, byte[]> files) {
+    private boolean writeCombinedPack(Map<String, byte[]> files) {
         try {
-            List<VirtualFile> apiOutput = PackMerger.virtualFiles(files);
-            TextureScrambler.applyIfEnabled(apiOutput, PlatformCapabilities.currentVersion());
-            if (ZipUtils.writeZipFile(apiPack, apiOutput)) return true;
-            Logs.logWarning("Kept the previous <blue>" + apiPack.getName() + "</blue> in multi-version mode");
+            List<VirtualFile> combinedOutput = PackMerger.virtualFiles(files);
+            TextureScrambler.applyIfEnabled(combinedOutput, PlatformCapabilities.currentVersion());
+            if (ZipUtils.writeZipFile(combinedPackFile, combinedOutput)) return true;
+            Logs.logWarning("Kept the previous <blue>" + combinedPackFile.getName() + "</blue> in multi-version mode");
         } catch (Exception e) {
-            Logs.logWarning("Failed to refresh <blue>" + apiPack.getName() + "</blue> in multi-version mode.");
+            Logs.logWarning("Failed to refresh <blue>" + combinedPackFile.getName() + "</blue> in multi-version mode.");
             if (Settings.DEBUG.toBool()) {
                 Logs.debug(e);
             }
@@ -212,22 +206,6 @@ public class MultiVersionPackGenerator {
 
     private boolean isMcmetaGenerationDisabled() {
         return !Boolean.TRUE.equals(Settings.GENERATE_MCMETA.getValue());
-    }
-
-    private void uploadAndSendPacks(boolean switchingFromSinglePack) {
-        SchedulerUtil.runTask(() -> {
-            io.th0rgal.oraxen.pack.upload.MultiVersionUploadManager uploadManager = OraxenPlugin.get().getMultiVersionUploadManager();
-            // Detect reload: either the multi-version manager already existed (re-generation),
-            // or we are switching from single-pack mode.
-            boolean isReload = uploadManager != null || switchingFromSinglePack;
-            if (uploadManager == null) {
-                uploadManager = new io.th0rgal.oraxen.pack.upload.MultiVersionUploadManager(OraxenPlugin.get());
-                OraxenPlugin.get().setMultiVersionUploadManager(uploadManager);
-            }
-            // Replaces the single-pack manager, which kept serving players during generation.
-            OraxenPlugin.get().setUploadManager(null);
-            uploadManager.uploadAndSendToPlayers(versionManager, isReload, isReload);
-        });
     }
 
     private String formatFileSize(long bytes) {

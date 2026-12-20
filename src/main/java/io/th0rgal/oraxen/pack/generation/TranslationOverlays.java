@@ -7,28 +7,26 @@ import com.google.gson.JsonObject;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-import static io.th0rgal.oraxen.pack.generation.PackMerger.MINOR_SCALE;
+import static io.th0rgal.oraxen.pack.generation.PackFormatRange.MINOR_SCALE;
 
 /** Compile only changed resources into overlays. A 1.20.1 client sees the root without overlays. */
 final class TranslationOverlays {
-    private static final long FIRST = 15 * MINOR_SCALE;
-    private static final long END = 1000 * MINOR_SCALE;
+    private static final PackFormatRange SUPPORTED = PackFormatRange.majors(15, 999);
     private static final String BLOCKS = "assets/minecraft/atlases/blocks.json";
     private static final String ITEMS = "assets/minecraft/atlases/items.json";
     private static final byte[] EMPTY_ATLAS = "{\"sources\":[]}".getBytes(StandardCharsets.UTF_8);
 
     // Aliases can share bytes but need different path-specific rules.
     private record Source(String path, byte[] bytes) {}
-    private record Range(long start, long end) {}
-    private record Layer(String prefix, long start, long end, Map<String, byte[]> files) {}
+    private record Layer(String prefix, PackFormatRange range, Map<String, byte[]> files) {}
 
-    private final Map<Source, ResourcePackRules> rules = new HashMap<>();
+    private final Map<Source, AssetFormatTranslator> rules = new HashMap<>();
     private final Map<String, byte[]> output;
     private final JsonArray declarations;
     private final Set<String> directories = new HashSet<>();
     private final List<Layer> layers = new ArrayList<>();
     private final SortedSet<Long> boundaries = new TreeSet<>();
-    private final Map<Range, String> added = new LinkedHashMap<>();
+    private final Map<PackFormatRange, String> added = new LinkedHashMap<>();
 
     private TranslationOverlays(Map<String, byte[]> output, JsonArray declarations) {
         this.output = output;
@@ -38,27 +36,24 @@ final class TranslationOverlays {
             PackPipeline.AssetPath asset = PackPipeline.splitAssetPath(path);
             if (asset == null) return;
             directories.add(asset.prefix());
-            if (ResourcePackRules.supports(asset.path()))
+            if (AssetFormatTranslator.supports(asset.path()))
                 folders.computeIfAbsent(asset.prefix(), ignored -> new LinkedHashMap<>()).put(asset.path(), bytes);
         });
-        layers.add(new Layer("", FIRST, END, folders.getOrDefault("", Map.of())));
-        boundaries.add(FIRST);
-        boundaries.add(END);
-        for (int format : ResourcePackRules.BOUNDARIES) boundaries.add(format * MINOR_SCALE);
+        layers.add(new Layer("", SUPPORTED, folders.getOrDefault("", Map.of())));
+        boundaries.add(SUPPORTED.start());
+        boundaries.add(SUPPORTED.end());
+        for (int format : AssetFormatTranslator.BOUNDARIES) boundaries.add(format * MINOR_SCALE);
 
         for (JsonElement element : declarations) {
             if (!(element instanceof JsonObject entry) || !entry.has("directory")
                     || !entry.get("directory").isJsonPrimitive()) continue;
             String prefix = entry.get("directory").getAsString() + "/";
             directories.add(prefix);
-            long[] range = PackMerger.range(entry);
+            PackFormatRange range = SUPPORTED.intersection(entry);
             if (range == null || !folders.containsKey(prefix)) continue;
-            long start = Math.max(range[0], FIRST);
-            long end = Math.min(range[1] + 1, END);
-            if (start >= end) continue;
-            boundaries.add(start);
-            boundaries.add(end);
-            layers.add(new Layer(prefix, start, end, folders.get(prefix)));
+            boundaries.add(range.start());
+            boundaries.add(range.end());
+            layers.add(new Layer(prefix, range, folders.get(prefix)));
         }
     }
 
@@ -81,8 +76,7 @@ final class TranslationOverlays {
     static Set<String> restrictTo(JsonObject metadata, int minimum, int maximum) {
         if (!(metadata.get("overlays") instanceof JsonObject overlays)
                 || !(overlays.get("entries") instanceof JsonArray entries)) return Set.of();
-        long first = minimum * MINOR_SCALE;
-        long last = (maximum + 1L) * MINOR_SCALE - 1;
+        PackFormatRange download = PackFormatRange.majors(minimum, maximum);
         Set<String> excluded = new HashSet<>();
         Set<String> retained = new HashSet<>();
         JsonArray matching = new JsonArray();
@@ -90,13 +84,13 @@ final class TranslationOverlays {
             if (!(element instanceof JsonObject entry) || !entry.has("directory")
                     || !entry.get("directory").isJsonPrimitive()) continue;
             String directory = entry.get("directory").getAsString();
-            long[] range = PackMerger.range(entry);
-            if (range == null || range[1] < first || range[0] > last) {
+            PackFormatRange range = download.intersection(entry);
+            if (range == null) {
                 excluded.add(directory);
                 continue;
             }
             retained.add(directory);
-            PackMerger.addRange(entry, Math.max(first, range[0]), Math.min(last, range[1]));
+            range.writeTo(entry);
             matching.add(entry);
         }
         // A native pack may declare the same folder for several disjoint intervals.
@@ -108,14 +102,14 @@ final class TranslationOverlays {
 
     private byte[] translate(String path, byte[] source, int format) {
         return rules.computeIfAbsent(new Source(path, source),
-                key -> new ResourcePackRules(key.path(), key.bytes())).forFormat(format);
+                key -> new AssetFormatTranslator(key.path(), key.bytes())).forFormat(format);
     }
 
     private Map<String, byte[]> changesAt(long point, Set<String> legacyOnly) {
         int format = (int) (point / MINOR_SCALE);
         Map<String, byte[]> active = new LinkedHashMap<>();
         for (Layer layer : layers) {
-            if (point < layer.start || point >= layer.end) continue;
+            if (!layer.range.contains(point)) continue;
             layer.files.forEach((path, bytes) -> {
                 if (format < 46 || !legacyOnly.contains(layer.prefix + path)) active.put(path, bytes);
             });
@@ -148,7 +142,7 @@ final class TranslationOverlays {
         Map<String, Long> starts = new HashMap<>();
         for (long point : boundaries) {
             Map<String, byte[]> changes = changesAt(point, legacyOnly);
-            if (point == FIRST) {
+            if (point == SUPPORTED.start()) {
                 output.putAll(changes);
                 continue;
             }
@@ -156,7 +150,7 @@ final class TranslationOverlays {
             for (var previous : pending.entrySet()) {
                 String path = previous.getKey();
                 if (Arrays.equals(previous.getValue(), changes.get(path))) continue;
-                Range range = new Range(starts.remove(path), point);
+                PackFormatRange range = new PackFormatRange(starts.remove(path), point);
                 String directory = added.computeIfAbsent(range, this::declare);
                 output.put(directory + "/" + path, previous.getValue());
             }
@@ -165,14 +159,14 @@ final class TranslationOverlays {
         }
     }
 
-    private String declare(Range range) {
-        String name = "oraxen_format_" + range.start / MINOR_SCALE;
+    private String declare(PackFormatRange range) {
+        String name = "oraxen_format_" + range.start() / MINOR_SCALE;
         String directory = name;
         int index = 0;
         while (!directories.add(directory + "/")) directory = name + "_" + ++index;
         JsonObject entry = new JsonObject();
         entry.addProperty("directory", directory);
-        PackMerger.addRange(entry, range.start, range.end - 1);
+        range.writeTo(entry);
         declarations.add(entry);
         return directory;
     }

@@ -16,7 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
+import static io.th0rgal.oraxen.pack.generation.AssetFormatTranslator.id;
 
 /**
  * Vanilla routing at the 1.21.4 item-definition boundary. The lookup contains item IDs,

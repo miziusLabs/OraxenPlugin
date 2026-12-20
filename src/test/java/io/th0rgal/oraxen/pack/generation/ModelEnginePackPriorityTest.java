@@ -134,7 +134,7 @@ class ModelEnginePackPriorityTest {
                 file("assets/oraxen/models/generated.json", "{\"source\":\"generated\"}")));
         var resolveModelEngineFolder = ResourcePack.class.getDeclaredMethod("resolveModelEngineFolder");
         resolveModelEngineFolder.setAccessible(true);
-        var merge = ResourcePack.class.getDeclaredMethod("mergeUploadedPacks", List.class, File.class);
+        var merge = ResourcePack.class.getDeclaredMethod("mergePackSources", List.class, File.class);
         merge.setAccessible(true);
         merge.invoke(resourcePack, output, resolveModelEngineFolder.invoke(null));
 
@@ -171,7 +171,7 @@ class ModelEnginePackPriorityTest {
         List<VirtualFile> output = new ArrayList<>(List.of(file("pack.mcmeta", """
                 {"sodium":{"ignored_shaders":["terrain.vsh","terrain.fsh"],"custom_flag":true},"custom_metadata":{"keep":true}}
                 """)));
-        var merge = ResourcePack.class.getDeclaredMethod("mergeUploadedPacks", List.class, File.class);
+        var merge = ResourcePack.class.getDeclaredMethod("mergePackSources", List.class, File.class);
         merge.setAccessible(true);
         merge.invoke(resourcePack, output, modelEnginePack.getParent().toFile());
 

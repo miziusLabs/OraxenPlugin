@@ -14,6 +14,7 @@ import io.th0rgal.oraxen.fonts.FontManager;
 import io.th0rgal.oraxen.glyphs.Glyph;
 import io.th0rgal.oraxen.glyphs.ShiftProvider;
 import io.th0rgal.oraxen.pack.upload.UploadManager;
+import io.th0rgal.oraxen.pack.upload.MultiVersionUploadManager;
 import io.th0rgal.oraxen.utils.*;
 import io.th0rgal.oraxen.utils.customarmor.ComponentArmorModels;
 import io.th0rgal.oraxen.utils.customarmor.CustomArmorType;
@@ -38,6 +39,8 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -46,7 +49,6 @@ import java.util.zip.ZipEntry;
 public class ResourcePack {
 
     private final Map<String, Collection<Consumer<File>>> packModifiers;
-    private static Map<String, VirtualFile> outputFiles;
     private TrimArmorDatapack trimArmorDatapack;
     private ComponentArmorModels componentArmorModels;
     private static final File packFolder = new File(OraxenPlugin.get().getDataFolder(), "pack");
@@ -56,17 +58,14 @@ public class ResourcePack {
     private PackFileCollector fileCollector;
     private PackExclusions packExclusions;
     private final TextShaderGenerator textShaderGenerator = new TextShaderGenerator();
-    private JsonArray mergedImportOverlayEntries = new JsonArray();
     /** Resolved multi-version flag (may differ from Settings if fallback occurred). */
-    private boolean multiVersionResolved = false;
+    private boolean useMultiVersionPacks = false;
     private final AtomicBoolean generationInProgress = new AtomicBoolean(false);
     private volatile boolean shutdownRequested = false;
-    private volatile ExecutorService activePackWorker;
+    private volatile Build build = new Build();
 
     public ResourcePack() {
-        // we use maps to avoid duplicate
         packModifiers = new HashMap<>();
-        outputFiles = new java.util.concurrent.ConcurrentHashMap<>();
     }
 
     public void generate() {
@@ -81,13 +80,16 @@ public class ResourcePack {
             var packReady = compatibility.getPackReady();
             if (!packReady.isDone()) {
                 Logs.logInfo("Oraxen is waiting for the ModelEngine resource pack.");
+                Build waiting = build;
                 packReady.copy().orTimeout(300, TimeUnit.SECONDS).whenComplete((ignored, exception) -> {
+                    if (build != waiting) return;
                     if (shutdownRequested || !OraxenPlugin.get().isEnabled()) {
                         finishGeneration();
                         return;
                     }
                     if (exception != null) Logs.logWarning("ModelEngine resource pack was not ready within 300 seconds; continuing pack generation");
                     SchedulerUtil.runTask(() -> {
+                        if (build != waiting) return;
                         if (shutdownRequested) finishGeneration();
                         else generateWhenReady();
                     });
@@ -100,13 +102,12 @@ public class ResourcePack {
     }
 
     private void generateWhenReady() {
-
         // Re-evaluate dispatch mode normalization on each generation (covers reload)
         io.th0rgal.oraxen.pack.dispatch.PackSender.resetDispatchNormalization();
 
         try {
-            multiVersionResolved = MultiVersionPackValidator.isEnabled();
-            if (!multiVersionResolved && Settings.MULTI_VERSION_PACKS.toBool()) {
+            useMultiVersionPacks = MultiVersionPackValidator.isEnabled();
+            if (!useMultiVersionPacks && Settings.MULTI_VERSION_PACKS.toBool()) {
                 Logs.logWarning("Oraxen will generate one resource pack because multi-version packs require upload to a provider other than self-host.");
             }
 
@@ -115,7 +116,7 @@ public class ResourcePack {
                 return;
             }
 
-            startPackGenerationAsync();
+            build.start();
         } catch (UncheckedIOException exception) {
             Logs.logError("Failed to read the resource pack files, keeping the previous pack");
             Logs.debug(exception);
@@ -126,188 +127,133 @@ public class ResourcePack {
         }
     }
 
-    private void startPackGenerationAsync() {
-        ExecutorService packWorker = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "Oraxen-PackWorker");
-            thread.setDaemon(true);
-            return thread;
-        });
-        activePackWorker = packWorker;
+    record Archives(File file, PackVersionManager versions) {}
 
-        try {
-            packWorker.submit(() -> {
-                try {
-                    if (shutdownRequested) return;
-                    ItemAssetGenerator.generate(multiVersionResolved);
-                    if (shutdownRequested) return;
-                    SchedulerUtil.runTask(() -> continuePackGenerationOnMain(packWorker));
-                } catch (Exception | LinkageError exception) {
-                    handleGenerationFailure(packWorker, "async item asset generation", exception);
-                }
+    private final class Build {
+        private final Map<String, VirtualFile> generated = new ConcurrentHashMap<>();
+        private final ExecutorService worker = Executors.newSingleThreadExecutor(
+                Thread.ofPlatform().daemon().name("Oraxen-PackWorker").factory());
+        private List<VirtualFile> output;
+        private JsonArray overlays;
+        private File modelEngineFolder;
+        private PackTranslation translation;
+
+        void start() {
+            CompletableFuture.runAsync(() -> ItemAssetGenerator.generate(useMultiVersionPacks), worker)
+                    .thenRunAsync(this::generateAssets, this::onMain)
+                    .thenRunAsync(this::collectFiles, worker)
+                    .thenRunAsync(this::prepareSources, this::onMain)
+                    .thenRunAsync(this::mergeSources, worker)
+                    .thenRunAsync(this::finishOutput, this::onMain)
+                    .thenApplyAsync(ignored -> writeArchives(), worker)
+                    .thenAcceptAsync(ResourcePack.this::publish, this::onMain)
+                    .whenComplete((ignored, failure) -> {
+                        if (failure != null && !shutdownRequested) {
+                            Logs.logError("Failed to generate the resource pack, keeping the previous pack");
+                            Logs.debug(failure);
+                        }
+                        if (build == this) finishGeneration();
+                    });
+        }
+
+        private void onMain(Runnable task) {
+            SchedulerUtil.runTask(() -> {
+                if (build == this && !shutdownRequested) task.run();
             });
-        } catch (RuntimeException exception) {
-            packWorker.shutdown();
-            finishGeneration();
-            throw exception;
         }
-    }
 
-    private void continuePackGenerationOnMain(ExecutorService packWorker) {
-        if (shutdownRequested) {
-            finishGeneration();
-            return;
-        }
-        try {
+        private void generateAssets() {
             generateMiscAssets();
             applyPackModifiers();
-
-            List<VirtualFile> output = new ArrayList<>(outputFiles.values());
-            submitAsyncPackCollection(packWorker, output);
-        } catch (Exception | LinkageError exception) {
-            handleGenerationFailure(packWorker, "sync pack generation", exception);
+            output = new ArrayList<>(generated.values());
+            generated.clear();
         }
-    }
 
-    private void submitAsyncPackCollection(ExecutorService packWorker, List<VirtualFile> output) {
-        try {
-            packWorker.submit(() -> {
-                try {
-                    if (shutdownRequested) return;
-                    collectPackFilesAsyncSafe(output);
-                    if (shutdownRequested) return;
-                    SchedulerUtil.runTask(() -> continuePostCollectionOnMain(packWorker, output));
-                } catch (Exception | LinkageError exception) {
-                    handleGenerationFailure(packWorker, "async pack collection", exception);
-                }
-            });
-        } catch (RuntimeException exception) {
-            handleGenerationFailure(packWorker, "async pack collection scheduling", exception);
+        private void collectFiles() {
+            try {
+                collectPackFilesAsyncSafe(output);
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
+            }
         }
-    }
 
-    private void continuePostCollectionOnMain(ExecutorService packWorker, List<VirtualFile> output) {
-        if (shutdownRequested) {
-            finishGeneration();
-            return;
-        }
-        try {
+        private void prepareSources() {
             handleCustomArmor(output);
             ItemAssetGenerator.applyArmorStandModelOverrides(output);
             Collections.sort(output);
-            submitAsyncPostProcessing(packWorker, output, resolveModelEngineFolder());
-        } catch (Exception | LinkageError exception) {
-            handleGenerationFailure(packWorker, "sync custom armor generation", exception);
+            modelEngineFolder = resolveModelEngineFolder();
+        }
+
+        private void mergeSources() {
+            translation = mergePackSources(output, modelEngineFolder);
+            postProcessOutputAsyncSafe(output);
+        }
+
+        private void finishOutput() {
+            PackPipeline.processSnapshots(output, soundGenerator::generateSound);
+            output = fireGeneratedEvent(output);
+        }
+
+        private Archives writeArchives() {
+            File packFile = resolvePackFile();
+            if (translation != null) {
+                var generator = new MultiVersionPackGenerator(packFolder, packFile,
+                        textShaderGenerator.getGeneratedCoreShaderHashes());
+                return generator.writeVersions(output, overlays, translation);
+            }
+
+            filterGeneratedCoreShadersBelow1214(output, MinecraftVersion.getCurrentVersion());
+            UnprotectedPackWriter.writeConfigured(output, packFolder);
+            PackObfuscator.obfuscate(output);
+            PackPipeline.sparsifyGeneratedOverlays(output, overlays);
+            TextureScrambler.applyIfEnabled(output, PlatformCapabilities.currentVersion());
+            boolean written = !shutdownRequested && ZipUtils.writeZipFile(packFile, output);
+            return new Archives(written ? packFile : null, null);
         }
     }
 
-    private void submitAsyncPostProcessing(ExecutorService packWorker, List<VirtualFile> output, File modelEngineFolder) {
-        try {
-            packWorker.submit(() -> {
-                try {
-                    if (shutdownRequested) return;
-                    PackTranslation translation = mergeUploadedPacks(output, modelEngineFolder);
-                    postProcessOutputAsyncSafe(output);
-                    if (shutdownRequested) return;
-                    SchedulerUtil.runTask(() -> finishPackOutputOnMain(packWorker, output, translation));
-                } catch (Exception | LinkageError exception) {
-                    handleGenerationFailure(packWorker, "async pack post-processing", exception);
-                }
-            });
-        } catch (RuntimeException exception) {
-            handleGenerationFailure(packWorker, "async pack post-processing scheduling", exception);
-        }
+    static List<VirtualFile> fireGeneratedEvent(List<VirtualFile> output) {
+        var event = new OraxenPackGeneratedEvent(output);
+        event.callEvent();
+        return event.getOutput();
     }
 
-    private void finishPackOutputOnMain(ExecutorService packWorker, List<VirtualFile> output, PackTranslation translation) {
-        if (shutdownRequested) {
-            finishGeneration();
+    private void publish(Archives archives) {
+        var plugin = OraxenPlugin.get();
+        if (archives.file() != null) usePackFile(archives);
+        if (archives.versions() != null) {
+            uploadVersions(archives.versions(), plugin.getUploadManager() != null);
             return;
         }
-        try {
-            PackPipeline.processSnapshots(output, soundGenerator::generateSound);
-
-            OraxenPackGeneratedEvent event = new OraxenPackGeneratedEvent(output);
-            event.callEvent();
-            output = event.getOutput();
-            writePackAsync(packWorker, output, translation);
-        } catch (Exception | LinkageError exception) {
-            handleGenerationFailure(packWorker, "sync pack finalization", exception);
+        if (archives.file() == null) {
+            Logs.logWarning("Skipped resource pack upload, players keep the previous pack");
+            return;
         }
+        plugin.setMultiVersionUploadManager(null);
+        UploadManager manager = plugin.getUploadManager();
+        boolean reload = manager != null;
+        if (manager == null || !manager.usesCurrentUploadSettings()) {
+            manager = new UploadManager(plugin);
+            plugin.setUploadManager(manager);
+        }
+        manager.uploadAsyncAndSendToPlayers(this, reload);
     }
 
-    private void writePackAsync(ExecutorService packWorker, List<VirtualFile> output, PackTranslation translation) {
-        try {
-            packWorker.submit(() -> {
-                try {
-                    if (shutdownRequested) return;
-                    File packFile = resolvePackFile();
-                    if (translation != null) {
-                        var generator = new MultiVersionPackGenerator(packFolder, packFile,
-                                textShaderGenerator.getGeneratedCoreShaderHashes());
-                        boolean switching = OraxenPlugin.get().getUploadManager() != null;
-                        if (generator.writeVersions(output, switching, mergedImportOverlayEntries, translation))
-                            usePackFile(packFile);
-                        finishGeneration();
-                        return;
-                    }
-                    filterGeneratedCoreShadersBelow1214(output, MinecraftVersion.getCurrentVersion());
-                    UnprotectedPackWriter.writeConfigured(output, packFolder);
-                    PackObfuscator.obfuscate(output);
-                    PackPipeline.sparsifyGeneratedOverlays(output, mergedImportOverlayEntries);
-                    TextureScrambler.applyIfEnabled(output, PlatformCapabilities.currentVersion());
-                    if (shutdownRequested) return;
-                    boolean written = ZipUtils.writeZipFile(packFile, output);
-                    if (shutdownRequested) return;
-                    if (!written) {
-                        Logs.logWarning("Skipped resource pack upload, players keep the previous pack");
-                        finishGeneration();
-                        return;
-                    }
-                    usePackFile(packFile);
-                    SchedulerUtil.runTask(this::uploadGeneratedPackAndFinish);
-                } catch (Exception | LinkageError exception) {
-                    handleGenerationFailure(packWorker, "async pack writing", exception);
-                } finally {
-                    packWorker.shutdown();
-                }
-            });
-        } catch (RuntimeException exception) {
-            handleGenerationFailure(packWorker, "async pack writing scheduling", exception);
+    static void uploadVersions(PackVersionManager versions, boolean switchingFromSinglePack) {
+        var plugin = OraxenPlugin.get();
+        MultiVersionUploadManager manager = plugin.getMultiVersionUploadManager();
+        boolean reload = manager != null || switchingFromSinglePack;
+        if (manager == null) {
+            manager = new MultiVersionUploadManager(plugin);
+            plugin.setMultiVersionUploadManager(manager);
         }
-    }
-
-    private void uploadGeneratedPackAndFinish() {
-        try {
-            if (!shutdownRequested) {
-                uploadGeneratedPack();
-            }
-        } finally {
-            finishGeneration();
-        }
-    }
-
-    private void uploadGeneratedPack() {
-        // The multi-version manager keeps serving players until a single pack is built.
-        // Clearing it also stops getPackURL()/getPackSHA1() from returning its stale data.
-        OraxenPlugin.get().setMultiVersionUploadManager(null);
-        UploadManager uploadManager = OraxenPlugin.get().getUploadManager();
-        // A non-null uploadManager means a pack-reload. Keep it unless the upload settings changed.
-        if (uploadManager != null && uploadManager.usesCurrentUploadSettings()) {
-            uploadManager.uploadAsyncAndSendToPlayers(OraxenPlugin.get().getResourcePack(), true, true);
-        } else {
-            boolean isReload = uploadManager != null;
-            uploadManager = new UploadManager(OraxenPlugin.get());
-            // Unregisters the previous manager, which stops its self-host server and frees the port.
-            OraxenPlugin.get().setUploadManager(uploadManager);
-            uploadManager.uploadAsyncAndSendToPlayers(OraxenPlugin.get().getResourcePack(), isReload, isReload);
-        }
+        manager.uploadAndSendToPlayers(versions, reload);
     }
 
     private void finishGeneration() {
+        build.worker.shutdown();
+        build = new Build();
         generationInProgress.set(false);
-        if (activePackWorker != null && activePackWorker.isShutdown()) {
-            activePackWorker = null;
-        }
     }
 
     public boolean isGenerationInProgress() {
@@ -316,31 +262,12 @@ public class ResourcePack {
 
     public void shutdown() {
         shutdownRequested = true;
-        ExecutorService packWorker = activePackWorker;
-        if (packWorker != null) {
-            packWorker.shutdownNow();
-            activePackWorker = null;
-        }
+        build.worker.shutdownNow();
         finishGeneration();
     }
 
-    private void handleGenerationFailure(ExecutorService packWorker, String phase, Throwable exception) {
-        Logs.logError("Failed during <blue>" + phase + "</blue>, keeping the previous pack");
-        Logs.debug(exception);
-        packWorker.shutdown();
-        // Reset directly — do not rely on scheduler which may be unavailable during shutdown
-        finishGeneration();
-    }
-
-    /**
-     * Prepares the environment and generates all base pack assets.
-     * This is shared logic between single-pack and multi-version generation.
-     *
-     * @return List of generated VirtualFiles ready for zipping
-     */
     private boolean prepareGenerationPreamble() {
         // Reset state
-        outputFiles.clear();
         textShaderGenerator.reset();
 
         // Snapshot which default folders are missing before any directories get created,
@@ -443,43 +370,35 @@ public class ResourcePack {
 
     private void postProcessOutputAsyncSafe(List<VirtualFile> output) {
         JsonObject globalLang = loadGlobalLang();
-        PackPipeline.processSnapshots(output, snapshot -> convertGlobalLang(snapshot, globalLang));
         Map<String, Set<String>> malformedFilesByLayer = Settings.VERIFY_PACK_FILES.toBool()
                 ? PackFileCollector.verifyPackFormatting(output)
                 : Collections.emptyMap();
-        PackPipeline.processSnapshots(output, (prefix, snapshot) ->
-                postProcessSnapshotAsyncSafe(snapshot, malformedFilesByLayer.getOrDefault(prefix, Collections.emptySet())));
+        PackPipeline.processSnapshots(output, (prefix, snapshot) -> {
+            if (globalLang != null) convertGlobalLang(snapshot, globalLang);
+            postProcessSnapshotAsyncSafe(snapshot, malformedFilesByLayer.getOrDefault(prefix, Collections.emptySet()));
+        });
     }
 
     private void postProcessSnapshotAsyncSafe(List<VirtualFile> output, Set<String> malformedTextures) {
         if (Settings.GENERATE_ATLAS_FILE.toBool()) {
-            boolean includeSplitItemAtlas = multiVersionResolved
+            boolean includeSplitItemAtlas = useMultiVersionPacks
                     || PlatformCapabilities.supportsSplitItemAtlas(PlatformCapabilities.currentVersion());
             AtlasGenerator.generateAtlasFiles(output, malformedTextures, includeSplitItemAtlas);
         }
 
-        if (Settings.MERGE_DUPLICATE_FONTS.toBool())
-            DuplicationHandler.mergeFontFiles(output);
-        if (Settings.MERGE_ITEM_MODELS.toBool())
-            DuplicationHandler.mergeBaseItemFiles(output);
-        DuplicationHandler.mergeVanillaItemDefinitions(output, multiVersionResolved, false);
-
-        List<String> excludedExtensions = Settings.EXCLUDED_FILE_EXTENSIONS.toStringList();
+        List<String> excludedExtensions = new ArrayList<>(Settings.EXCLUDED_FILE_EXTENSIONS.toStringList());
         excludedExtensions.removeIf(f -> f.equals("png") || f.equals("json"));
-        if (!excludedExtensions.isEmpty() && !output.isEmpty()) {
-            List<VirtualFile> excluded = new ArrayList<>();
-            for (VirtualFile virtual : output)
-                for (String extension : excludedExtensions)
-                    if (virtual.getPath().endsWith(extension))
-                        excluded.add(virtual);
-            output.removeAll(excluded);
-        }
+        if (!excludedExtensions.isEmpty())
+            output.removeIf(file -> excludedExtensions.stream().anyMatch(file.getPath()::endsWith));
     }
 
     /** Switches to the newly written pack and deletes the previous one if the output location changed. */
-    private void usePackFile(File packFile) {
+    private void usePackFile(Archives archives) {
+        File packFile = archives.file();
         File previous = pack;
         pack = packFile;
+        if (archives.versions() != null && archives.versions().getAllVersions().stream()
+                .anyMatch(version -> version.getPackFile().equals(previous))) return;
         try {
             if (Files.exists(previous.toPath()) && !Files.isSameFile(previous.toPath(), packFile.toPath()))
                 Files.delete(previous.toPath());
@@ -787,8 +706,8 @@ public class ResourcePack {
     }
 
     public static void addOutputFiles(final VirtualFile... files) {
-        for (VirtualFile file : files)
-            outputFiles.put(file.getPath(), file);
+        var generated = OraxenPlugin.get().getResourcePack().build.generated;
+        for (VirtualFile file : files) generated.put(file.getPath(), file);
     }
 
     public File getFile() {
@@ -877,7 +796,7 @@ public class ResourcePack {
         //     rendering (the base format is the legacy one in that case).
         boolean serverIs1214Plus = VersionUtil.atOrAbove("1.21.4");
         TextShaderGenerator.ShaderEmissionMode emissionMode;
-        if (multiVersionResolved) {
+        if (useMultiVersionPacks) {
             emissionMode = serverIs1214Plus
                     ? TextShaderGenerator.ShaderEmissionMode.OVERLAY_ONLY_1214_PLUS
                     : TextShaderGenerator.ShaderEmissionMode.BASE_PLUS_1214_OVERLAYS;
@@ -1101,7 +1020,7 @@ public class ResourcePack {
     public static void deleteFileFromVirtualAndDisk(String folder, String name) {
         folder = !folder.endsWith("/") ? folder : folder.substring(0, folder.length() - 1);
         String virtualPath = folder.isEmpty() ? name : folder + "/" + name;
-        outputFiles.remove(virtualPath);
+        OraxenPlugin.get().getResourcePack().build.generated.remove(virtualPath);
 
         File file = new File(packFolder, virtualPath);
         if (file.exists()) {
@@ -1149,11 +1068,10 @@ public class ResourcePack {
         return modelEngine != null && modelEngine.isEnabled() ? modelEngine.getDataFolder() : null;
     }
 
-    private PackTranslation mergeUploadedPacks(List<VirtualFile> output, File modelEngineFolder) {
-        mergedImportOverlayEntries = new JsonArray();
+    private PackTranslation mergePackSources(List<VirtualFile> output, File modelEngineFolder) {
         boolean preserveNativeOverlays = isMcmetaGenerationDisabled();
         PackMerger packMerger = new PackMerger(packFolder, packExclusions);
-        PackTranslation translation = multiVersionResolved ? packMerger.translateVersions() : null;
+        PackTranslation translation = useMultiVersionPacks ? packMerger.translateVersions() : null;
         if (translation == null) packMerger.setConvertLegacyItemModels(VersionUtil.atOrAbove("1.21.4")
                 && AppearanceMode.shouldGenerateVanillaItemDefinitions());
         packMerger.importUploadedPacks();
@@ -1166,15 +1084,16 @@ public class ResourcePack {
                 Logs.logWarning("Could not find ModelEngine resource pack.zip or resource pack folder");
             }
         }
-        PackPipeline.mergeNativeFiles(output, !Boolean.FALSE.equals(Settings.MERGE_DUPLICATE_FONTS.getValue()));
         List<VirtualFile> resolvedFiles = packMerger.mergeWithHigherPriorityFiles(output, preserveNativeOverlays);
-        mergedImportOverlayEntries = packMerger.getMergedOverlayEntries();
+        JsonArray mergedImportOverlayEntries = packMerger.getMergedOverlayEntries();
+        build.overlays = mergedImportOverlayEntries;
         output.removeIf(file -> file.getPath().startsWith("assets/") || file.getPath().contains("/assets/")
                 || file.getPath().equals("pack.png"));
         output.addAll(resolvedFiles);
         for (VirtualFile file : output) {
-            if (!file.getPath().equals("pack.mcmeta") || !file.isJsonObject()) continue;
+            if (!file.getPath().equals("pack.mcmeta")) continue;
             JsonObject metadata = file.toJsonObject();
+            if (metadata == null) continue;
             JsonObject languages = packMerger.getMergedLanguageMetadata();
             if (languages.size() > 0) metadata.add("language", languages);
             JsonObject filters = packMerger.getMergedFilterMetadata();
@@ -1210,34 +1129,24 @@ public class ResourcePack {
     }
 
     private void convertGlobalLang(List<VirtualFile> output, JsonObject globalLang) {
-        if (globalLang == null) return;
-        Set<VirtualFile> virtualLangFiles = new HashSet<>();
-        for (String lang : availableLanguageCodes) {
-            JsonObject langJson = new JsonObject();
-
-            String localePath = "assets/minecraft/lang/" + lang + ".json";
-            for (VirtualFile file : output) {
-                if (file.getPath().equals(localePath) && file.isJsonObject())
-                    langJson = PackAssetMerger.mergeJson("assets/minecraft/lang/locale.json", langJson, file.toJsonObject());
-            }
-
-            for (Map.Entry<String, JsonElement> entry : globalLang.entrySet()) {
-                // If the entry already exists in the lang file, we don't want to overwrite it
-                if (langJson.has(entry.getKey()))
-                    continue;
-                langJson.add(entry.getKey(), entry.getValue());
-            }
-
-            InputStream langStream = PackFileCollector.processJson(langJson.toString());
-            virtualLangFiles.add(new VirtualFile("assets/minecraft/lang", lang + ".json", langStream));
+        String folder = "assets/minecraft/lang";
+        Map<String, VirtualFile> locales = new HashMap<>();
+        for (VirtualFile file : output) {
+            if (file.getPath().startsWith(folder + "/")) locales.put(file.getPath(), file);
         }
-        // Remove previous langfiles as these have been migrated in above
-        output.removeIf(
-                virtualFile -> virtualLangFiles.stream().anyMatch(v -> v.getPath().equals(virtualFile.getPath())));
-        output.addAll(virtualLangFiles);
+        for (String lang : availableLanguageCodes) {
+            String name = lang + ".json";
+            String path = folder + "/" + name;
+            VirtualFile file = locales.get(path);
+            JsonObject local = file == null ? null : file.toJsonObject();
+            JsonObject merged = local == null ? globalLang : PackAssetMerger.mergeJson(path, globalLang, local);
+            InputStream content = PackFileCollector.processJson(merged.toString());
+            if (file == null) output.add(new VirtualFile(folder, name, content));
+            else file.setInputStream(content);
+        }
     }
 
-    private static final Set<String> availableLanguageCodes = new HashSet<>(Arrays.asList(
+    private static final List<String> availableLanguageCodes = List.of(
             "af_za", "ar_sa", "ast_es", "az_az", "ba_ru",
             "bar", "be_by", "bg_bg", "br_fr", "brb", "bs_ba", "ca_es", "cs_cz",
             "cy_gb", "da_dk", "de_at", "de_ch", "de_de", "el_gr", "en_au", "en_ca",
@@ -1253,6 +1162,6 @@ public class ResourcePack {
             "pt_pt", "qya_aa", "ro_ro", "rpr", "ru_ru", "ry_ua", "se_no", "sk_sk",
             "sl_si", "so_so", "sq_al", "sr_sp", "sv_se", "sxu", "szl", "ta_in",
             "th_th", "tl_ph", "tlh_aa", "tok", "tr_tr", "tt_ru", "uk_ua", "val_es",
-            "vec_it", "vi_vn", "yi_de", "yo_ng", "zh_cn", "zh_hk", "zh_tw", "zlm_arab"));
+            "vec_it", "vi_vn", "yi_de", "yo_ng", "zh_cn", "zh_hk", "zh_tw", "zlm_arab");
 
 }

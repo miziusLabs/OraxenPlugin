@@ -8,7 +8,7 @@ import io.th0rgal.oraxen.utils.logs.Logs;
 import java.util.*;
 
 /** Resource format boundaries, independent of the Minecraft version running the server. */
-final class ResourcePackRules {
+final class AssetFormatTranslator {
     static final List<Integer> BOUNDARIES = List.of(22, 32, 42, 46, 55, 63, 69, 75, 84, 88, 97, 104);
     static final List<Rename> RENAMES = List.of(
             new Rename(22, "block/grass", "block/short_grass"),
@@ -28,25 +28,25 @@ final class ResourcePackRules {
             this(boundary, oldId, newId, false);
         }
 
-        void addAliases(Map<String, byte[]> files) {
-            alias(files, "textures/" + oldId + ".png", "textures/" + newId + ".png");
+        void addAliases(PackTranslation.Layer layer) {
+            alias(layer, "textures/" + oldId + ".png", "textures/" + newId + ".png");
             if (textureOnly) return;
-            alias(files, "models/" + oldId + ".json", "models/" + newId + ".json");
+            alias(layer, "models/" + oldId + ".json", "models/" + newId + ".json");
             String folder = oldId.startsWith("block/") ? "blockstates/" : "items/";
-            alias(files, folder + oldId.substring(oldId.indexOf('/') + 1) + ".json",
+            alias(layer, folder + oldId.substring(oldId.indexOf('/') + 1) + ".json",
                     folder + newId.substring(newId.indexOf('/') + 1) + ".json");
         }
 
         // A pack can use either spelling regardless of its declared format.
-        private static void alias(Map<String, byte[]> files, String before, String after) {
+        private static void alias(PackTranslation.Layer layer, String before, String after) {
+            var files = layer.files();
             String oldPath = "assets/minecraft/" + before;
             String newPath = "assets/minecraft/" + after;
             boolean hasOld = files.containsKey(oldPath);
             if (hasOld == files.containsKey(newPath)) return;
             String source = hasOld ? oldPath : newPath;
             String target = hasOld ? newPath : oldPath;
-            files.put(target, files.get(source));
-            if (files.containsKey(source + ".mcmeta")) files.putIfAbsent(target + ".mcmeta", files.get(source + ".mcmeta"));
+            layer.alias(source, target);
         }
     }
 
@@ -57,7 +57,7 @@ final class ResourcePackRules {
     private final Map<Integer, byte[]> variants = new HashMap<>();
     private boolean warned;
 
-    ResourcePackRules(String path, byte[] original) {
+    AssetFormatTranslator(String path, byte[] original) {
         this.path = path;
         this.resource = resourcePath(path);
         this.original = original;

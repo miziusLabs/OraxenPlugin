@@ -12,16 +12,16 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
+import static io.th0rgal.oraxen.pack.generation.AssetFormatTranslator.id;
 
 /** Lowers a 1.21.4 item tree to last-matching legacy overrides, fallback branches first. */
-final class LegacyItemTranslator {
+final class ModernToLegacyItemTranslator {
     private final String item;
     private final JsonArray overrides = new JsonArray();
     private String baseModel;
     private boolean unsupported;
 
-    LegacyItemTranslator(String item) {
+    ModernToLegacyItemTranslator(String item) {
         this.item = item;
     }
 

@@ -17,8 +17,6 @@ import java.util.zip.ZipInputStream;
 public class PackMerger {
     private static final Pattern ITEM_RESOURCE = Pattern.compile("assets/[^/]+/(items|models/item)/.+\\.json");
     private static final Comparator<String> PATH_ORDER = String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
-    static final long MINOR_SCALE = 1L << 31;
-    private static final long MAX_FORMAT = Integer.MAX_VALUE * MINOR_SCALE + MINOR_SCALE - 1;
     private final File uploadsDirectory;
     private final PackExclusions exclusions;
     private final List<Layer> layers = new ArrayList<>();
@@ -30,7 +28,7 @@ public class PackMerger {
     private PackTranslation translation;
     private boolean shaderWarningShown;
 
-    private record Overlay(JsonObject declaration, long min, long max, Map<String, byte[]> files) {}
+    private record Overlay(JsonObject declaration, PackFormatRange range, Map<String, byte[]> files) {}
     private record Layer(Map<String, byte[]> base, List<Overlay> overlays, JsonObject metadata, String source) {}
     private record PackOverride(String path, String previous, String replacement) {}
 
@@ -111,9 +109,9 @@ public class PackMerger {
                             if (!declaration.has("directory") || !declaration.get("directory").isJsonPrimitive()) continue;
                             String directory = declaration.get("directory").getAsString();
                             if (!safePath(directory) || directory.contains("/")) continue;
-                            long[] range = range(declaration);
-                            if (range == null || range[0] < 0 || range[0] > range[1]) continue;
-                            overlays.add(new Overlay(declaration.deepCopy(), range[0], range[1], collect(entries, root + directory + "/", applyExclusions)));
+                            PackFormatRange range = PackFormatRange.parse(declaration);
+                            if (range == null) continue;
+                            overlays.add(new Overlay(declaration.deepCopy(), range, collect(entries, root + directory + "/", applyExclusions)));
                         }
                     }
                 }
@@ -249,56 +247,22 @@ public class PackMerger {
      * those overlays so imported pack priority and additive-resource composition are unchanged.
      */
     public List<VirtualFile> mergeWithHigherPriorityFiles(List<VirtualFile> higherFiles, boolean preserveNativeOverlays) {
-        Map<String, byte[]> entries = new TreeMap<>(PATH_ORDER);
         List<Map<String, byte[]>> duplicateShaders = new ArrayList<>();
-        Map<String, Integer> shaderDuplicates = new HashMap<>();
-        for (VirtualFile file : higherFiles) {
-            try (InputStream input = file.getInputStream()) {
-                if (input == null) continue;
-                byte[] bytes = input.readAllBytes();
-                file.setInputStream(new ByteArrayInputStream(bytes));
-                byte[] first = entries.get(file.getPath());
-                String type = PackAssetMerger.additiveType(file.getPath());
-                if (first == null) entries.put(file.getPath(), bytes);
-                else if (Boolean.TRUE.equals(Settings.MERGE_SHADERS.toBool())
-                        && CoreShaderMerger.isCoreShader(shaderResourcePath(file.getPath()))) {
-                    int depth = shaderDuplicates.merge(file.getPath(), 1, Integer::sum) - 1;
-                    while (duplicateShaders.size() <= depth) duplicateShaders.add(new LinkedHashMap<>());
-                    duplicateShaders.get(depth).put(file.getPath(), bytes);
-                } else if (PackAssetMerger.isLegacyEquipmentPath(file.getPath())) {
-                    JsonObject high = object(first);
-                    if (!PackAssetMerger.isLegacyEquipment(high)) continue;
-                    JsonObject low = object(bytes);
-                    if (low == null) continue;
-                    if (!PackAssetMerger.hasEquipmentLayers(high)) entries.put(file.getPath(), bytes);
-                    else if (PackAssetMerger.isLegacyEquipment(low) && PackAssetMerger.hasEquipmentLayers(low))
-                        entries.put(file.getPath(), PackAssetMerger.mergeJson(file.getPath(), low, high)
-                                .toString().getBytes(StandardCharsets.UTF_8));
-                } else if (!type.isEmpty() && !validResource(type, object(first))
-                        && validResource(type, object(bytes))) entries.put(file.getPath(), bytes);
-                else if (shouldMergeNative(type)) {
-                    JsonObject high = object(first);
-                    JsonObject low = object(bytes);
-                    if (high == null && low != null) entries.put(file.getPath(), bytes);
-                    else if (high != null && low != null) entries.put(file.getPath(), PackAssetMerger.mergeJson(file.getPath(), low, high).toString().getBytes(StandardCharsets.UTF_8));
-                } else if (Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool())) {
-                    entries.put(file.getPath(), mergeItemResource(file.getPath(), first, bytes));
-                }
-            } catch (IOException exception) {
-                Logs.logError("Failed to read resource <blue>" + file.getPath() + "</blue>");
-                Logs.debug(exception);
+        Map<String, byte[]> entries = collectLocalFiles(higherFiles, duplicateShaders,
+                !Boolean.FALSE.equals(Settings.MERGE_DUPLICATE_FONTS.getValue()));
+        if (!duplicateShaders.isEmpty()) {
+            Map<String, byte[]> declaredOverlayFiles = collectDeclaredOverlayFiles(entries);
+            Map<String, byte[]> shaderEntries = new LinkedHashMap<>();
+            entries.forEach((path, bytes) -> {
+                if (CoreShaderMerger.isCoreShader(path) || declaredOverlayFiles.containsKey(path))
+                    shaderEntries.put(path, bytes);
+            });
+            for (var lower : duplicateShaders.reversed()) {
+                lower.keySet().retainAll(shaderEntries.keySet());
+                shaderEntries.putAll(mergeShaderGroups(lower, shaderEntries));
             }
+            entries.putAll(shaderEntries);
         }
-        Map<String, byte[]> declaredOverlayFiles = collectDeclaredOverlayFiles(entries);
-        duplicateShaders.forEach(layer -> layer.keySet().removeIf(path ->
-                !CoreShaderMerger.isCoreShader(path) && !declaredOverlayFiles.containsKey(path)));
-        Map<String, byte[]> shaderEntries = new LinkedHashMap<>();
-        entries.forEach((path, bytes) -> {
-            if (CoreShaderMerger.isCoreShader(path) || declaredOverlayFiles.containsKey(path)) shaderEntries.put(path, bytes);
-        });
-        for (int index = duplicateShaders.size() - 1; index >= 0; index--)
-            mergeShaderGroups(duplicateShaders.get(index), shaderEntries).forEach(shaderEntries::put);
-        shaderEntries.forEach(entries::put);
         Map<String, byte[]> preservedOverlayFiles = preserveNativeOverlays
                 ? collectDeclaredOverlayFiles(entries)
                 : Collections.emptyMap();
@@ -308,6 +272,47 @@ public class PackMerger {
         return result;
     }
 
+    // Generated files come first. Keep shader groups intact for their cross-file merge.
+    static Map<String, byte[]> collectLocalFiles(List<VirtualFile> files, List<Map<String, byte[]>> duplicateShaders,
+                                                  boolean mergeFonts) {
+        Map<String, byte[]> entries = new TreeMap<>(PATH_ORDER);
+        Map<String, Integer> shaderDuplicates = new HashMap<>();
+        for (VirtualFile file : files) {
+            String path = PackAssetIndex.normalizePath(file.getPath());
+            file.setPath(path);
+            try (InputStream input = file.getInputStream()) {
+                if (input == null) throw new IOException("Unreadable pack entry " + path);
+                byte[] bytes = input.readAllBytes();
+                file.setInputStream(new ByteArrayInputStream(bytes));
+                byte[] first = entries.putIfAbsent(path, bytes);
+                if (first == null) continue;
+                if (CoreShaderMerger.isCoreShader(shaderResourcePath(path)) && Boolean.TRUE.equals(Settings.MERGE_SHADERS.toBool())) {
+                    int depth = shaderDuplicates.merge(path, 1, Integer::sum) - 1;
+                    while (duplicateShaders.size() <= depth) duplicateShaders.add(new LinkedHashMap<>());
+                    duplicateShaders.get(depth).put(path, bytes);
+                } else {
+                    entries.put(path, mergeLocalResource(path, first, bytes, mergeFonts));
+                }
+            } catch (IOException exception) {
+                throw new UncheckedIOException("Failed to read " + path, exception);
+            }
+        }
+        return entries;
+    }
+
+    private static byte[] mergeLocalResource(String path, byte[] higher, byte[] lower, boolean mergeFonts) {
+        String type = PackAssetMerger.additiveType(path);
+        if (PackAssetMerger.isLegacyEquipmentPath(path) && PackAssetMerger.isLegacyEquipment(object(higher)))
+            type = "equipment";
+        if (type.isEmpty()) return mergeItemResource(path, higher, lower);
+        JsonObject low = object(lower);
+        if (!validResource(type, low)) return higher;
+        JsonObject high = object(higher);
+        if (!validResource(type, high)) return lower;
+        if (!mergeFonts && type.equals("font")) return higher;
+        return PackTranslation.bytes(PackAssetMerger.mergeJson(path, low, high));
+    }
+
     private List<VirtualFile> buildFiles() {
         Set<PackOverride> overrides = Boolean.TRUE.equals(Settings.DEBUG.toBool()) ? new LinkedHashSet<>() : null;
         while (!mergedOverlayEntries.isEmpty()) mergedOverlayEntries.remove(0);
@@ -315,8 +320,8 @@ public class PackMerger {
         Map<String, byte[]> base = resolve(null, "", overrides);
         TreeSet<Long> boundaries = new TreeSet<>();
         for (Layer layer : layers) for (Overlay overlay : layer.overlays) {
-            boundaries.add(overlay.min);
-            if (overlay.max < MAX_FORMAT) boundaries.add(overlay.max + 1);
+            boundaries.add(overlay.range.start());
+            boundaries.add(overlay.range.end());
         }
         List<Long> points = new ArrayList<>(boundaries);
         Map<String, byte[]> result = new LinkedHashMap<>(base);
@@ -327,10 +332,9 @@ public class PackMerger {
             }
         }
         int nextOverlayDirectory = 0;
-        for (int index = 0; index < points.size(); index++) {
+        for (int index = 0; index + 1 < points.size(); index++) {
             long min = points.get(index);
-            long max = index + 1 < points.size() ? points.get(index + 1) - 1 : MAX_FORMAT;
-            if (layers.stream().noneMatch(layer -> layer.overlays.stream().anyMatch(overlay -> overlay.min <= min && min <= overlay.max))) continue;
+            if (layers.stream().noneMatch(layer -> layer.overlays.stream().anyMatch(overlay -> overlay.range.contains(min)))) continue;
             String directory;
             do {
                 directory = "oraxen_import_" + nextOverlayDirectory++;
@@ -345,7 +349,7 @@ public class PackMerger {
             });
             JsonObject declaration = new JsonObject();
             declaration.addProperty("directory", directory);
-            addRange(declaration, min, max);
+            new PackFormatRange(min, points.get(index + 1)).writeTo(declaration);
             mergedOverlayEntries.add(declaration);
             String snapshotDirectory = directory;
             snapshot.forEach((path, bytes) -> result.put(snapshotDirectory + "/" + path, bytes));
@@ -396,7 +400,7 @@ public class PackMerger {
             applyFilters(result, layer.metadata);
             Map<String, byte[]> active = new LinkedHashMap<>(layer.base);
             if (version != null) for (Overlay overlay : layer.overlays)
-                if (overlay.min <= version && version <= overlay.max) replaceAll(active, overlay.files);
+                if (overlay.range.contains(version)) replaceAll(active, overlay.files);
             Set<String> mergedModels = Set.of();
             if (translation != null) {
                 boolean mergeDuplicates = Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool());
@@ -463,7 +467,7 @@ public class PackMerger {
                     bytes = PackAssetMerger.mergeJson(path, low, high).toString().getBytes(StandardCharsets.UTF_8);
                     merged = true;
                 }
-            } else if (!merged && previous != null && Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool())) {
+            } else if (!merged && previous != null) {
                 bytes = mergeItemResource(path, incoming, previous);
                 merged = bytes != incoming;
             }
@@ -478,8 +482,13 @@ public class PackMerger {
 
     /** Keep the original bytes when the higher priority file wins outright. */
     private static byte[] mergeItemResource(String path, byte[] higher, byte[] lower) {
-        var match = ITEM_RESOURCE.matcher(path);
+        var asset = PackPipeline.splitAssetPath(path);
+        if (asset == null) return higher;
+        var match = ITEM_RESOURCE.matcher(asset.path());
         if (!match.matches()) return higher;
+        boolean baseModel = asset.path().startsWith("assets/minecraft/models/item/");
+        if (!Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool())
+                && !(baseModel && Boolean.TRUE.equals(Settings.MERGE_ITEM_MODELS.toBool()))) return higher;
         JsonObject high = object(higher);
         JsonObject low = object(lower);
         if (high == null || low == null) return higher;
@@ -604,58 +613,5 @@ public class PackMerger {
             JsonElement value = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
             return value.isJsonObject() ? value.getAsJsonObject() : null;
         } catch (RuntimeException exception) { return null; }
-    }
-
-    private static long format(JsonElement value, boolean upper) {
-        if (value.isJsonArray()) {
-            JsonArray pair = value.getAsJsonArray();
-            if (pair.isEmpty() || pair.size() > 2) throw new IllegalArgumentException("Invalid format pair");
-            long major = pair.get(0).getAsLong();
-            long minor = pair.size() > 1 ? pair.get(1).getAsLong() : upper ? MINOR_SCALE - 1 : 0;
-            if (major < 0 || major > Integer.MAX_VALUE || minor < 0 || minor >= MINOR_SCALE)
-                throw new IllegalArgumentException("Format is outside the supported integer range");
-            return major * MINOR_SCALE + minor;
-        }
-        long major = value.getAsLong();
-        if (major < 0 || major > Integer.MAX_VALUE) throw new IllegalArgumentException("Invalid major format");
-        return major * MINOR_SCALE + (upper ? MINOR_SCALE - 1 : 0);
-    }
-
-    static long[] range(JsonObject declaration) {
-        try {
-            if (declaration.has("min_format") && declaration.has("max_format"))
-                return new long[]{format(declaration.get("min_format"), false), format(declaration.get("max_format"), true)};
-            JsonElement formats = declaration.get("formats");
-            if (formats == null) return null;
-            if (formats.isJsonObject()) {
-                JsonObject range = formats.getAsJsonObject();
-                return new long[]{format(range.get("min_inclusive"), false), format(range.get("max_inclusive"), true)};
-            }
-            if (formats.isJsonArray()) {
-                JsonArray range = formats.getAsJsonArray();
-                return new long[]{format(range.get(0), false), format(range.get(1), true)};
-            }
-            long value = format(formats, false);
-            return new long[]{value, value + MINOR_SCALE - 1};
-        } catch (RuntimeException exception) { return null; }
-    }
-
-    private static JsonElement formatValue(long value, boolean upper) {
-        if (value % MINOR_SCALE == (upper ? MINOR_SCALE - 1 : 0)) return new JsonPrimitive(value / MINOR_SCALE);
-        JsonArray pair = new JsonArray();
-        pair.add(value / MINOR_SCALE);
-        pair.add(value % MINOR_SCALE);
-        return pair;
-    }
-
-    static void addRange(JsonObject declaration, long min, long max) {
-        declaration.add("min_format", formatValue(min, false));
-        declaration.add("max_format", formatValue(max, true));
-        if (min / MINOR_SCALE < 65) {
-            JsonObject legacy = new JsonObject();
-            legacy.addProperty("min_inclusive", min / MINOR_SCALE);
-            legacy.addProperty("max_inclusive", max / MINOR_SCALE);
-            declaration.add("formats", legacy);
-        }
     }
 }

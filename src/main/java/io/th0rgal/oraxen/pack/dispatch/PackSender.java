@@ -58,7 +58,10 @@ public abstract class PackSender implements Listener {
     @Nullable
     public static PackSender active() {
         var multiVersionManager = OraxenPlugin.get().getMultiVersionUploadManager();
-        if (multiVersionManager != null) return multiVersionManager.getPackSender();
+        if (multiVersionManager != null) {
+            var sender = multiVersionManager.getPackSender();
+            if (sender != null) return sender;
+        }
         var uploadManager = OraxenPlugin.get().getUploadManager();
         return uploadManager != null ? uploadManager.getSender() : null;
     }
@@ -96,7 +99,10 @@ public abstract class PackSender implements Listener {
     /** Sends the pack to a joined player unless pack.dispatch.exclude excludes their client. */
     public void sendPack(Player player) {
         if (!PackDispatchFilter.canSendPack(player)) return;
-        SendablePack pack = selectPack(() -> PlayerVersionDetector.getPlayerProtocolVersion(player), player.getName());
+        sendPack(player, selectPack(() -> PlayerVersionDetector.getPlayerProtocolVersion(player), player.getName()));
+    }
+
+    protected void sendPack(Player player, @Nullable SendablePack pack) {
         if (pack == null) return;
 
         // The Adventure ResourcePackRequest API (and its MonkeyBars helper) is only available on the

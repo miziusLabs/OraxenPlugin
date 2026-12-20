@@ -6,7 +6,7 @@ import com.google.gson.JsonObject;
 
 import java.util.List;
 
-import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
+import static io.th0rgal.oraxen.pack.generation.AssetFormatTranslator.id;
 
 /** Translate element fields without copying the (usually much larger) face and UV tables. */
 final class BlockModelRules {

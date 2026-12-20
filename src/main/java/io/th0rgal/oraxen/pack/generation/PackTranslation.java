@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,33 +22,48 @@ final class PackTranslation {
     private final Set<String> warnings = new HashSet<>();
     private final Map<String, byte[]> originals = new HashMap<>();
     private final Map<String, byte[]> merged = new HashMap<>();
-    private final Set<String> generated = new HashSet<>();
-    private final Map<String, byte[]> geometry = new HashMap<>();
+    private final Map<String, List<String>> dependencies = new HashMap<>();
+    private final Map<String, Translation> translations = new HashMap<>();
 
-    // Legacy fallbacks are inserted before the combined overrides. The merger
-    // must not append the lower rules a second time after that ordering is set.
-    record Layer(Map<String, byte[]> files, Set<String> mergedModels) {}
+    private record Translation(List<String> sources, byte[] geometry) {}
+
+    // Legacy fallbacks already include lower overrides in the correct order.
+    record Layer(Map<String, byte[]> files, Set<String> mergedModels, Map<String, List<String>> sources) {
+        Layer(Map<String, byte[]> files) {
+            this(files, new HashSet<>(), new HashMap<>());
+        }
+
+        void alias(String source, String target) {
+            if (files.putIfAbsent(target, files.get(source)) != null) return;
+            sources.put(target, sources.getOrDefault(source, List.of(source)));
+            String metadata = source + ".mcmeta";
+            if (files.containsKey(metadata) && files.putIfAbsent(target + ".mcmeta", files.get(metadata)) == null)
+                sources.put(target + ".mcmeta", List.of(source, metadata));
+        }
+    }
 
     void resetSnapshots() {
         originals.clear();
         merged.clear();
-        generated.clear();
-        geometry.clear();
+        translations.clear();
+        dependencies.clear();
     }
 
-    // Retain references to the merged bytes, not the mutable streams passed to listeners.
     void rememberSnapshot(String prefix, Map<String, byte[]> files) {
-        files.forEach((path, bytes) -> {
-            merged.put(prefix + path, bytes);
+        files.forEach((path, bytes) -> merged.put(prefix + path, bytes));
+        dependencies.forEach((path, sources) -> {
+            if (!files.containsKey(path)) return;
             byte[] original = originals.get(path);
-            if (original == null) generated.add(prefix + path);
-            else if (original != bytes && path.startsWith(MODELS)) {
-                // A pack can supply the geometry while Oraxen supplies the overrides.
+            if (original != null) {
+                // Preserve authored geometry when only the overrides came from a definition.
+                if (!path.startsWith(MODELS) || original == files.get(path)) return;
                 JsonObject model = PackMerger.object(original);
-                if (model != null && !model.has("overrides")) geometry.put(prefix + path, original);
+                if (model == null || model.has("overrides")) return;
             }
+            translations.put(prefix + path, new Translation(sources, original));
         });
         originals.clear();
+        dependencies.clear();
     }
 
     Layer translateLayer(Map<String, byte[]> active, Map<String, byte[]> lower,
@@ -55,8 +71,11 @@ final class PackTranslation {
         // Only convert the originals in either direction. Feeding synthesized predicates back into
         // the forward converter would replace rich modern selectors with their legacy approximation.
         Map<String, byte[]> result = ItemModelMerger.convertLegacyLayer(active, lower, mergeDuplicates, true);
-        Layer layer = new Layer(result, new HashSet<>());
-        int sourceFormat = declaredFormat(metadata);
+        Layer layer = new Layer(result);
+        for (String path : result.keySet()) {
+            if (path.startsWith(ITEMS) && !active.containsKey(path))
+                layer.sources.put(path, List.of(MODELS + path.substring(ITEMS.length())));
+        }
         active.forEach((path, bytes) -> {
             if (path.startsWith(ITEMS) && path.endsWith(".json")) {
                 String item = path.substring(ITEMS.length(), path.length() - 5);
@@ -64,13 +83,15 @@ final class PackTranslation {
             } else if (path.endsWith(".json") && path.contains("/equipment/")) {
                 String other = equipmentCounterpart(path);
                 if (PackAssetMerger.isLegacyEquipmentPath(other) || PackAssetMerger.isLegacyEquipmentPath(path)) {
-                    if (PackAssetMerger.isLegacyEquipment(PackMerger.object(bytes))) result.putIfAbsent(other, bytes);
+                    if (PackAssetMerger.isLegacyEquipment(PackMerger.object(bytes))) layer.alias(path, other);
                 }
             }
         });
-        for (var rename : ResourcePackRules.RENAMES) rename.addAliases(result);
-        TextureFormatRules.addAliases(result);
-        SpriteSheetRules.translate(result, sourceFormat);
+        for (var rename : AssetFormatTranslator.RENAMES) rename.addAliases(layer);
+        TextureFormatRules.addAliases(layer);
+        SpriteSheetRules.translate(layer, declaredFormat(metadata));
+        active.keySet().forEach(dependencies::remove);
+        dependencies.putAll(layer.sources);
         if (!mergeDuplicates) originals.keySet().removeAll(result.keySet());
         originals.putAll(active);
         return layer;
@@ -90,7 +111,7 @@ final class PackTranslation {
         JsonObject modern = PackMerger.object(definition);
         if (modern == null || !modern.has("model")) return;
         try {
-            LegacyItemTranslator converter = new LegacyItemTranslator(item);
+            ModernToLegacyItemTranslator converter = new ModernToLegacyItemTranslator(item);
             JsonObject prior = PackMerger.object(lower.get(path));
             JsonArray rules = null;
             if (prior != null) {
@@ -102,6 +123,7 @@ final class PackTranslation {
             JsonObject legacy = converter.translate(modern, existing, rules);
             if (legacy != null) {
                 layer.files.put(path, bytes(legacy));
+                layer.sources.put(path, List.of(ITEMS + item + ".json"));
                 if (prior != null) layer.mergedModels.add(path);
             }
             if (converter.hasUnsupportedBranches()) warn(source, item, "some selectors have no legacy equivalent");
@@ -128,13 +150,11 @@ final class PackTranslation {
     Set<String> translateOutput(Map<String, byte[]> files, JsonObject metadata) {
         completeOutput(files, metadata);
         Set<String> legacyOnly = new HashSet<>();
-        for (String path : generated) {
-            PackPipeline.AssetPath asset = PackPipeline.splitAssetPath(path);
-            if (asset == null || !asset.path().startsWith(MODELS)) continue;
-            String definition = itemCounterpart(asset);
-            if (!generated.contains(definition) && (files.containsKey(definition) || merged.containsKey(definition)))
-                legacyOnly.add(path);
-        }
+        translations.forEach((path, translation) -> {
+            var asset = PackPipeline.splitAssetPath(path);
+            if (translation.geometry == null && asset.path().startsWith(MODELS)
+                    && translation.sources.getFirst().startsWith(ITEMS)) legacyOnly.add(path);
+        });
         resetSnapshots();
         if (TranslationOverlays.apply(files, metadata, legacyOnly)) files.put("pack.mcmeta", bytes(metadata));
         return legacyOnly;
@@ -158,26 +178,26 @@ final class PackTranslation {
             if (Arrays.equals(content, merged.get(path))) return;
             PackPipeline.AssetPath asset = PackPipeline.splitAssetPath(path);
             if (asset == null) return;
-            generated.remove(path);
+            translations.remove(path);
             changes.computeIfAbsent(asset.prefix(), ignored -> new LinkedHashMap<>()).put(asset.path(), content);
         });
-        // A replacement or deletion can remove the last custom rule. Restore
-        // authored geometry and discard any stale generated counterpart.
-        files.entrySet().removeIf(entry -> {
-            String path = entry.getKey();
-            byte[] base = geometry.get(path);
-            if (base == null && !generated.contains(path)) return false;
-            if (!Arrays.equals(merged.get(path), entry.getValue())) return false;
-            PackPipeline.AssetPath asset = PackPipeline.splitAssetPath(path);
-            if (asset == null) return false;
-            String source = itemCounterpart(asset);
-            if (source == null || !merged.containsKey(source)) return false;
-            if (!asset.prefix().isEmpty() && !files.containsKey(source)
-                    && files.containsKey(source.substring(asset.prefix().length()))) return false;
-            if (Arrays.equals(merged.get(source), files.get(source))) return false;
-            if (base == null) return true;
-            entry.setValue(base);
-            return false;
+        // Sparse overlays inherit missing inputs from the root. A combined sheet
+        // or an alias with metadata needs all its inputs if any of them changed.
+        translations.forEach((path, translation) -> {
+            if (!files.containsKey(path)) return;
+            String prefix = PackPipeline.splitAssetPath(path).prefix();
+            boolean changed = translation.sources.stream().anyMatch(source ->
+                    !Arrays.equals(merged.get(prefix + source), files.getOrDefault(prefix + source, files.get(source))));
+            if (!changed) return;
+            if (translation.geometry == null) files.remove(path);
+            else files.put(path, translation.geometry);
+            if (translation.sources.size() > 1) {
+                var inputs = changes.computeIfAbsent(prefix, ignored -> new LinkedHashMap<>());
+                for (String source : translation.sources) {
+                    byte[] content = files.getOrDefault(prefix + source, files.get(source));
+                    if (content != null) inputs.put(source, content);
+                }
+            }
         });
         changes.forEach((prefix, assets) -> translateChanges(files, metadata, prefix, assets));
     }
@@ -198,17 +218,10 @@ final class PackTranslation {
                 files.put(path, bytes);
                 return;
             }
-            if (files.containsKey(path) && !generated.contains(path)) return;
+            if (files.containsKey(path) && !translations.containsKey(path)) return;
             files.put(path, bytes);
-            generated.add(path);
+            translations.put(path, new Translation(translated.sources.get(key), null));
         });
-    }
-
-    private static String itemCounterpart(PackPipeline.AssetPath asset) {
-        String path = asset.path();
-        if (path.startsWith(MODELS)) return asset.prefix() + ITEMS + path.substring(MODELS.length());
-        if (path.startsWith(ITEMS)) return asset.prefix() + MODELS + path.substring(ITEMS.length());
-        return null;
     }
 
     static byte[] bytes(JsonObject value) {

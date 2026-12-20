@@ -269,13 +269,11 @@ class PackFileCollector {
         if (!relativePath.equals("pack.mcmeta") && exclusions.matches(relativePath)) return;
         try {
             String parentPath = getZipFilePath(file.getParentFile().getCanonicalPath(), newFolder);
-            final InputStream fis;
-            if (file.getName().endsWith(".json"))
-                fis = processJsonFile(file);
-            else
-                fis = new FileInputStream(file);
-
-            output.add(new VirtualFile(parentPath, file.getName(), fis));
+            if (file.getName().endsWith(".json")) {
+                output.add(new VirtualFile(parentPath, file.getName(), processJsonFile(file)));
+            } else {
+                output.add(VirtualFile.fromFile(parentPath, file.toPath()));
+            }
         } catch (IOException e) {
             output.forEach(VirtualFile::closeUnreadInput);
             Logs.logError("Failed to read <blue>" + relativePath + "</blue>");

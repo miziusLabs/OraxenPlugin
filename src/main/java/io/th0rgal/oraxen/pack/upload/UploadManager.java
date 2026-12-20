@@ -64,7 +64,12 @@ public class UploadManager {
         return packSender;
     }
 
-    public void uploadAsyncAndSendToPlayers(final ResourcePack resourcePack, final boolean updatePackSender, final boolean isReload) {
+    @Deprecated
+    public void uploadAsyncAndSendToPlayers(ResourcePack resourcePack, boolean updatePackSender, boolean isReload) {
+        uploadAsyncAndSendToPlayers(resourcePack, updatePackSender);
+    }
+
+    public void uploadAsyncAndSendToPlayers(ResourcePack resourcePack, boolean updatePackSender) {
         if (!enabled)
             return;
 

@@ -46,7 +46,7 @@ public final class ItemModelMerger {
                         JsonObject model = VanillaItemFormats.fallback(name);
                         // A vanilla wrapper may inherit another item wrapper that was
                         // also removed, e.g. waxed_copper_bulb -> item/copper_bulb.
-                        String parent = ResourcePackRules.id(legacy, "parent");
+                        String parent = AssetFormatTranslator.id(legacy, "parent");
                         boolean removedParent = parent.startsWith("item/")
                                 && modelPath.equals(VanillaItemFormats.modelPath(parent.substring(5)))
                                 && !active.containsKey("assets/minecraft/models/" + parent + ".json")
@@ -340,7 +340,7 @@ public final class ItemModelMerger {
         result.remove("fallback");
         if (!result.has("index")) result.addProperty("index", 0);
         for (String key : List.of("property", "type"))
-            result.addProperty(key, ResourcePackRules.id(model, key));
+            result.addProperty(key, AssetFormatTranslator.id(model, key));
         if (model.has("entries") && scale(model).signum() > 0) result.remove("scale");
         return result;
     }

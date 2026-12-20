@@ -4,7 +4,7 @@ import com.google.gson.*;
 
 import java.util.List;
 
-import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
+import static io.th0rgal.oraxen.pack.generation.AssetFormatTranslator.id;
 
 /** Item nodes can come from different packs even inside one selector. Match the actual node schema. */
 final class ItemFormatRules {

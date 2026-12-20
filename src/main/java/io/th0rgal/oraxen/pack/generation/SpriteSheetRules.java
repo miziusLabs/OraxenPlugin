@@ -33,7 +33,8 @@ final class SpriteSheetRules {
         return sheets;
     }
 
-    static void translate(Map<String, byte[]> files, int sourceFormat) {
+    static void translate(PackTranslation.Layer layer, int sourceFormat) {
+        var files = layer.files();
         String root = "assets/minecraft/textures/";
         SHEETS.forEach((sheet, sprites) -> {
             String path = root + sheet;
@@ -56,10 +57,13 @@ final class SpriteSheetRules {
                                 sprite.width * scale, sprite.height * scale);
                         if (gui && sourceFormat == 0 && transparent(crop)) continue;
                         files.put(root + sprite.path, png(crop));
+                        layer.sources().put(root + sprite.path, List.of(path));
                     }
                 } else if (!sheet.startsWith("gui/") && sprites.stream().allMatch(sprite -> files.containsKey(root + sprite.path))) {
                     // A partial GUI sheet would hide every unmodified vanilla sprite.
                     combine(files, root, sheet, sprites);
+                    if (files.containsKey(path))
+                        layer.sources().put(path, sprites.stream().map(sprite -> root + sprite.path).toList());
                 }
             } catch (IOException | RuntimeException exception) {
                 Logs.logWarning("Could not translate the sprite sheet <blue>" + path + "</blue>.");
