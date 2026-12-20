@@ -5,6 +5,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -24,16 +28,17 @@ class PackTranslationTest {
         var old = translation.translateLayer(Map.of(model, """
                 {"parent":"item/generated","textures":{"layer0":"item/paper"},
                  "overrides":[{"predicate":{"custom_model_data":20},"model":"a:high"}]}
-                """.getBytes(UTF_8)), Map.of(), new JsonObject(), "old.zip", true);
+                """.getBytes(UTF_8)), Map.of(), new JsonObject(), "old.zip", true).files();
         var modern = translation.translateLayer(Map.of(definition, """
                 {"model":{"type":"minecraft:range_dispatch","property":"minecraft:custom_model_data","scale":2,
                   "entries":[{"threshold":10,"model":{"type":"minecraft:model","model":"b:low"}}],
-                  "fallback":{"type":"model","model":"item/paper"}}}
-                """.getBytes(UTF_8)), old, new JsonObject(), "modern.zip", true);
+                  "fallback":{"type":"model","model":"item/gold_ingot"}}}
+                """.getBytes(UTF_8)), old, new JsonObject(), "modern.zip", true).files();
 
-        JsonObject legacy = ItemModelMerger.mergeLegacy(PackMerger.object(modern.get(model)), PackMerger.object(old.get(model)), model);
+        JsonObject legacy = PackMerger.object(modern.get(model));
         assertEquals(JsonParser.parseString("""
-                [{"predicate":{"custom_model_data":5},"model":"b:low"},
+                [{"predicate":{},"model":"item/gold_ingot"},
+                 {"predicate":{"custom_model_data":5},"model":"b:low"},
                  {"predicate":{"custom_model_data":20},"model":"a:high"}]
                 """), legacy.get("overrides"));
         JsonObject merged = ItemModelMerger.mergeDefinition(PackMerger.object(modern.get(definition)),
@@ -41,6 +46,92 @@ class PackTranslationTest {
         var entries = merged.getAsJsonObject("model").getAsJsonArray("entries");
         assertEquals(2, entries.size());
         assertEquals(40, entries.get(1).getAsJsonObject().get("threshold").getAsInt());
+
+        var top = translation.translateLayer(Map.of(definition, """
+                {"model":{"type":"model","model":"item/paper"}}
+                """.getBytes(UTF_8)), modern, new JsonObject(), "top.zip", true).files();
+        var plain = PackMerger.object(top.get(model));
+        assertEquals("item/paper", plain.getAsJsonObject("textures").get("layer0").getAsString());
+        assertEquals(2, plain.getAsJsonArray("overrides").size());
+    }
+
+    @Test
+    void eventReplacementUpdatesGeneratedOverridesAndKeepsAuthoredGeometry() {
+        String definition = "assets/minecraft/items/torch.json";
+        String model = "assets/minecraft/models/item/torch.json";
+        String original = """
+                {"model":{"type":"range_dispatch","property":"custom_model_data",
+                  "entries":[{"threshold":7,"model":{"type":"model","model":"item/diamond"}}],
+                  "fallback":{"type":"model","model":"item/torch"}}}
+                """;
+        var translation = new PackTranslation();
+        var files = translation.translateLayer(Map.of(definition, original.getBytes(UTF_8)),
+                Map.of(), new JsonObject(), "torches", true).files();
+        translation.rememberSnapshot("", files);
+        files.put(definition, original.replace("diamond", "emerald").getBytes(UTF_8));
+        var output = PackMerger.virtualFiles(files);
+
+        assertEquals(Set.of(model), translation.translateOutput(output));
+        var legacy = output.stream().filter(file -> file.getPath().equals(model)).findFirst().orElseThrow().toJsonObject();
+        assertEquals("minecraft:block/torch", legacy.getAsJsonObject("textures").get("layer0").getAsString());
+        assertEquals("item/emerald", legacy.getAsJsonArray("overrides").get(0).getAsJsonObject().get("model").getAsString());
+
+        var authoredModel = """
+                {"parent":"custom:handheld_torch"}
+                """.getBytes(UTF_8);
+        files = translation.translateLayer(Map.of(model, authoredModel, definition, original.getBytes(UTF_8)),
+                Map.of(), new JsonObject(), "torches", true).files();
+        translation.rememberSnapshot("", files);
+        files.put(definition, original.replace("diamond", "emerald").getBytes(UTF_8));
+        output = PackMerger.virtualFiles(files);
+        assertTrue(translation.translateOutput(output).isEmpty());
+        var authored = output.stream().filter(file -> file.getPath().equals(model)).findFirst().orElseThrow().toJsonObject();
+        assertEquals("custom:handheld_torch", authored.get("parent").getAsString());
+        assertEquals("item/emerald", authored.getAsJsonArray("overrides").get(0).getAsJsonObject().get("model").getAsString());
+    }
+
+    @Test
+    void sparseTrimSelectionReturnsToTheFallbackAfterQuartz() {
+        var definition = JsonParser.parseString("""
+                {"model":{"type":"select","property":"trim_material",
+                  "cases":[{"when":"minecraft:quartz","model":{"type":"model","model":"item/diamond"}}],
+                  "fallback":{"type":"model","model":"item/iron_helmet"}}}
+                """).getAsJsonObject();
+        var helmet = new LegacyItemTranslator("iron_helmet").translate(definition, null, null);
+        assertEquals(JsonParser.parseString("""
+                [{"predicate":{"trim_type":0.1},"model":"item/diamond"},
+                 {"predicate":{"trim_type":0.2},"model":"item/iron_helmet"}]
+                """), helmet.get("overrides"));
+    }
+
+    @Test
+    void pluralModelFolderUsesTheClientBlockNames() {
+        var rules = new ResourcePackRules("assets/example/models/items/sprig.json", """
+                {"parent":"minecraft:block/bee_nest_empty","textures":{"layer0":"minecraft:block/short_grass"}}
+                """.getBytes(UTF_8));
+        var old = PackMerger.object(rules.forFormat(15));
+        assertEquals("minecraft:block/bee_nest", old.get("parent").getAsString());
+        assertEquals("minecraft:block/grass", old.getAsJsonObject("textures").get("layer0").getAsString());
+        assertEquals("minecraft:block/bee_nest_empty", PackMerger.object(rules.forFormat(42)).get("parent").getAsString());
+    }
+
+    @Test
+    void furnaceBackgroundOnlyProvidesProgressSpritesForOlderSheets() throws IOException {
+        var sheet = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
+        sheet.setRGB(176, 0, 0xffffffff);
+        var png = new ByteArrayOutputStream();
+        ImageIO.write(sheet, "png", png);
+        var files = new LinkedHashMap<String, byte[]>();
+        files.put("assets/minecraft/textures/gui/container/furnace.png", png.toByteArray());
+        SpriteSheetRules.translate(files, 46);
+        assertEquals(1, files.size());
+        SpriteSheetRules.translate(files, 0);
+        String sprites = "assets/minecraft/textures/gui/sprites/container/";
+        assertTrue(files.containsKey(sprites + "furnace/lit_progress.png"));
+        assertTrue(files.containsKey(sprites + "blast_furnace/lit_progress.png"));
+        assertFalse(files.containsKey(sprites + "furnace/burn_progress.png"));
+        SpriteSheetRules.translate(files, 15);
+        assertTrue(files.containsKey(sprites + "furnace/burn_progress.png"));
     }
 
     @Test
@@ -127,7 +218,7 @@ class PackTranslationTest {
                 {"parent":"minecraft:item/template_spawn_egg",
                  "overrides":[{"predicate":{"custom_model_data":4},"model":"example:pet"}]}
                 """.getBytes(UTF_8));
-        var files = new PackTranslation().translateLayer(old, Map.of(), new JsonObject(), "pets", true);
+        var files = new PackTranslation().translateLayer(old, Map.of(), new JsonObject(), "pets", true).files();
         String path = "assets/minecraft/items/pig_spawn_egg.json";
         var metadata = new JsonObject();
         TranslationOverlays.apply(files, metadata);
@@ -136,6 +227,9 @@ class PackTranslationTest {
         var current = resolve(files, metadata, path, 104, 0).getAsJsonObject("model");
         assertEquals("minecraft:item/pig_spawn_egg", current.getAsJsonObject("fallback").get("model").getAsString());
         assertTrue(current.toString().contains("example:pet"));
+        var wrapper = resolve(files, metadata, "assets/minecraft/models/item/pig_spawn_egg.json", 55, 0);
+        assertEquals("minecraft:item/generated", wrapper.get("parent").getAsString());
+        assertEquals("minecraft:item/pig_spawn_egg", wrapper.getAsJsonObject("textures").get("layer0").getAsString());
     }
 
     @Test

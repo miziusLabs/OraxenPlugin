@@ -117,13 +117,14 @@ public class MultiVersionPackGenerator {
     public boolean generateMultipleVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries) {
         OraxenPackGeneratedEvent event = new OraxenPackGeneratedEvent(output);
         event.callEvent();
-        return writeVersions(event.getOutput(), switchingFromSinglePack, generatedOverlayEntries);
+        return writeVersions(event.getOutput(), switchingFromSinglePack, generatedOverlayEntries, new PackTranslation());
     }
 
-    boolean writeVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries) {
+    boolean writeVersions(List<VirtualFile> output, boolean switchingFromSinglePack, JsonArray generatedOverlayEntries,
+                          PackTranslation translation) {
         Logs.logInfo("The multi-version resource packs are being generated.");
         PackPipeline.sparsifyGeneratedOverlays(output, generatedOverlayEntries);
-        PackTranslation.translateOutput(output);
+        Set<String> legacyOnly = translation.translateOutput(output);
         UnprotectedPackWriter.writeConfigured(output, packFolder);
         PackObfuscator.obfuscate(output);
 
@@ -175,7 +176,7 @@ public class MultiVersionPackGenerator {
         int successCount = 0;
         for (PackVersion packVersion : versions) {
             try {
-                generatePackVersion(packVersion, materializedFiles, originalMcmeta);
+                generatePackVersion(packVersion, materializedFiles, originalMcmeta, legacyOnly);
                 successCount++;
             } catch (Exception e) {
                 packVersion.setBuildFailed(true);
@@ -197,7 +198,8 @@ public class MultiVersionPackGenerator {
         return legacyWritten;
     }
 
-    private void generatePackVersion(PackVersion packVersion, List<MaterializedFile> materializedFiles, JsonObject originalMcmeta) {
+    private void generatePackVersion(PackVersion packVersion, List<MaterializedFile> materializedFiles,
+                                     JsonObject originalMcmeta, Set<String> legacyOnly) {
         Logs.logInfo("Generating pack for Minecraft <blue>" + packVersion.getMinecraftVersion() + "</blue> (format <blue>" + packVersion.getPackFormat() + "</blue>)");
 
         MinecraftVersion minecraftVersion = new MinecraftVersion(packVersion.getMinecraftVersion());
@@ -219,6 +221,7 @@ public class MultiVersionPackGenerator {
             int slash = mFile.path.indexOf('/');
             if (slash > 0 && excluded.contains(mFile.path.substring(0, slash))) continue;
             if (maximum < 46 && isModernItemAsset(mFile.path)) continue;
+            if (minimum >= 46 && legacyOnly.contains(mFile.path)) continue;
             if (shouldExcludeGeneratedCoreShader(minecraftVersion, mFile.path, mFile.content)) {
                 continue;
             }

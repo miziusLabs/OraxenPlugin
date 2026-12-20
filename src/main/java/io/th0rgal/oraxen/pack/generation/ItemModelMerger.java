@@ -44,7 +44,15 @@ public final class ItemModelMerger {
                     if (modelPath != null && !modelPath.equals("item/" + name)) {
                         baseline = new JsonObject();
                         JsonObject model = VanillaItemFormats.fallback(name);
-                        model.addProperty("model", "minecraft:item/" + name);
+                        // A vanilla wrapper may inherit another item wrapper that was
+                        // also removed, e.g. waxed_copper_bulb -> item/copper_bulb.
+                        String parent = ResourcePackRules.id(legacy, "parent");
+                        boolean removedParent = parent.startsWith("item/")
+                                && modelPath.equals(VanillaItemFormats.modelPath(parent.substring(5)))
+                                && !active.containsKey("assets/minecraft/models/" + parent + ".json")
+                                && !lower.containsKey("assets/minecraft/models/" + parent + ".json");
+                        if (!removedParent || legacy.has("textures") || legacy.has("elements") || legacy.has("display"))
+                            model.addProperty("model", "minecraft:item/" + name);
                         baseline.add("model", model);
                         if (!legacy.has("overrides")) result.put(modernPath, PackTranslation.bytes(baseline));
                     } else if (legacy.has("overrides")) {
@@ -477,30 +485,34 @@ public final class ItemModelMerger {
                 higher.getAsJsonObject("textures").entrySet().forEach(e -> textures.add(e.getKey(), e.getValue().deepCopy()));
                 result.add("textures", textures);
             }
-            List<JsonObject> overrides = new ArrayList<>();
-            for (JsonObject source : List.of(lower, higher)) if (source.has("overrides"))
-                for (JsonElement entry : source.getAsJsonArray("overrides"))
-                    if (entry.isJsonObject() && entry.getAsJsonObject().has("predicate")) {
-                        overrides.removeIf(existing -> existing.get("predicate").equals(entry.getAsJsonObject().get("predicate")));
-                        overrides.add(entry.getAsJsonObject().deepCopy());
-                    }
-            // Sorting by CMD threshold preserves legacy last-matching behavior for
-            // threshold-only rules. Compound and unconditional rules depend on their
-            // source order, so keep that order intact.
-            if (overrides.stream().allMatch(ItemModelMerger::hasOnlyCustomModelDataPredicate)) {
-                overrides.sort(Comparator.comparing(e -> e.getAsJsonObject("predicate")
-                        .get("custom_model_data").getAsBigDecimal()));
-            }
-            if (!overrides.isEmpty()) {
-                JsonArray array = new JsonArray();
-                overrides.forEach(array::add);
-                result.add("overrides", array);
-            }
+            JsonArray overrides = mergeOverrides(higher.getAsJsonArray("overrides"), lower.getAsJsonArray("overrides"));
+            if (!overrides.isEmpty()) result.add("overrides", overrides);
             return result;
         } catch (RuntimeException exception) {
             Logs.logWarning("Cannot merge malformed duplicate legacy item models<blue>" + pathContext(resourcePath) + "</blue>. Keeping the higher priority model.");
             return higher.deepCopy();
         }
+    }
+
+    static JsonArray mergeOverrides(JsonArray higher, JsonArray lower) {
+        List<JsonObject> overrides = new ArrayList<>();
+        for (JsonArray source : new JsonArray[]{lower, higher}) {
+            if (source == null) continue;
+            for (JsonElement entry : source) {
+                if (!(entry instanceof JsonObject rule) || !rule.has("predicate")) continue;
+                overrides.removeIf(existing -> existing.get("predicate").equals(rule.get("predicate")));
+                overrides.add(rule.deepCopy());
+            }
+        }
+        // Compound and unconditional predicates depend on source order. Only
+        // sort when every rule is a Custom Model Data threshold.
+        if (overrides.stream().allMatch(ItemModelMerger::hasOnlyCustomModelDataPredicate)) {
+            overrides.sort(Comparator.comparing(e -> e.getAsJsonObject("predicate")
+                    .get("custom_model_data").getAsBigDecimal()));
+        }
+        JsonArray result = new JsonArray();
+        overrides.forEach(result::add);
+        return result;
     }
 
     private static boolean hasOnlyCustomModelDataPredicate(JsonObject override) {

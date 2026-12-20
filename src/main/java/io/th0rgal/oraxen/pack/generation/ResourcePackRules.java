@@ -54,6 +54,7 @@ final class ResourcePackRules {
     }
 
     private final String path;
+    private final String resource;
     private final byte[] original;
     private final JsonObject source;
     private final Map<Integer, byte[]> variants = new HashMap<>();
@@ -61,14 +62,24 @@ final class ResourcePackRules {
 
     ResourcePackRules(String path, byte[] original) {
         this.path = path;
+        this.resource = resourcePath(path);
         this.original = original;
         this.source = PackMerger.object(original);
     }
 
+    // Only the directory directly below the namespace determines the resource type.
+    // For example, models/items/sprig.json is a model, even on pre-1.21.4 clients.
+    private static String resourcePath(String path) {
+        return path.substring(path.indexOf('/', "assets/".length()) + 1);
+    }
+
     static boolean supports(String path) {
-        return path.endsWith(".json") && (path.contains("/items/") || path.contains("/models/")
-                || path.contains("/equipment/") || path.contains("/font/") || path.contains("/blockstates/")
-                || path.contains("/atlases/") || path.endsWith("/sounds.json"));
+        if (!path.endsWith(".json")) return false;
+        String resource = resourcePath(path);
+        return resource.startsWith("items/") || resource.startsWith("models/")
+                || resource.startsWith("equipment/") || resource.startsWith("font/")
+                || resource.startsWith("blockstates/") || resource.startsWith("atlases/")
+                || resource.equals("sounds.json");
     }
 
     byte[] forFormat(int format) {
@@ -78,18 +89,18 @@ final class ResourcePackRules {
             if (boundary > format) break;
             target = boundary;
         }
-        if (path.contains("/items/")) target = Math.max(target, 46);
+        if (resource.startsWith("items/")) target = Math.max(target, 46);
         return variants.computeIfAbsent(target, this::translate);
     }
 
     private byte[] translate(int target) {
         try {
             JsonObject result = copyForTranslation();
-            if (path.contains("/atlases/")) {
+            if (resource.startsWith("atlases/")) {
                 TextureFormatRules.atlas(result, target);
-            } else if (path.endsWith("/sounds.json")) {
+            } else if (resource.equals("sounds.json")) {
                 if (path.equals("assets/minecraft/sounds.json")) soundEvents(result, target);
-            } else if (path.contains("/font/")) {
+            } else if (resource.startsWith("font/")) {
                 if (result.has("providers")) {
                     for (JsonElement provider : result.getAsJsonArray("providers")) {
                         if (!(provider instanceof JsonObject glyphs)) continue;
@@ -101,14 +112,14 @@ final class ResourcePackRules {
             } else if (PackAssetMerger.isLegacyEquipment(result)) {
                 equipment(result, target);
             } else {
-                if (path.contains("/items/") && result.get("model") instanceof JsonObject model) {
+                if (resource.startsWith("items/") && result.get("model") instanceof JsonObject model) {
                     if (target < 63) result.remove("oversized_in_gui");
                     if (target < 75) result.remove("swap_animation_scale");
                     ItemFormatRules.translate(model, target);
                     if (path.endsWith("_spawn_egg.json"))
                         VanillaItemFormats.spawnEggs(model, path.substring(path.lastIndexOf('/') + 1, path.length() - 5), target);
                 }
-                if (path.contains("/models/")) geometry(result, target);
+                if (resource.startsWith("models/")) geometry(result, target);
                 rewriteReferences(result, target);
             }
             return source.equals(result) ? original : PackTranslation.bytes(result);
@@ -138,7 +149,7 @@ final class ResourcePackRules {
     private JsonObject copyForTranslation() {
         // Blockbench elements can dominate pack size. Their faces use local texture keys,
         // so all formats can share the original geometry while editing the texture table.
-        if (!source.has("elements") || !path.contains("/models/")) return source.deepCopy();
+        if (!source.has("elements") || !resource.startsWith("models/")) return source.deepCopy();
         JsonObject copy = new JsonObject();
         source.entrySet().forEach(entry -> copy.add(entry.getKey(),
                 entry.getKey().equals("elements") ? entry.getValue() : entry.getValue().deepCopy()));
@@ -160,6 +171,16 @@ final class ResourcePackRules {
 
     private void geometry(JsonObject result, int target) {
         BlockModelRules.translate(result, target);
+        // New eggs have individual sprites. A legacy wrapper at the same path
+        // shadows the client's model even after the item definition is upgraded.
+        if (target >= 55 && path.startsWith("assets/minecraft/models/item/") && path.endsWith("_spawn_egg.json")
+                && id(result, "parent").equals("item/template_spawn_egg")) {
+            result.addProperty("parent", "minecraft:item/generated");
+            if (!result.has("textures")) result.add("textures", new JsonObject());
+            JsonObject textures = result.getAsJsonObject("textures");
+            if (!textures.has("layer0"))
+                textures.addProperty("layer0", "minecraft:" + resource.substring("models/".length(), resource.length() - 5));
+        }
         if (target < 69 && result.get("display") instanceof JsonObject display) display.remove("on_shelf");
         if (target >= 46 && id(result, "parent").equals("builtin/entity")) result.remove("parent");
         if (!result.has("parent") && result.has("elements")
@@ -222,7 +243,13 @@ final class ResourcePackRules {
         }
         if (target >= 97 && id.equals("item/light")) object.addProperty(key, "minecraft:item/light_15");
         if (texture) return;
+        if (target >= 42 && (id.equals("block/bee_nest") || id.equals("block/beehive")))
+            object.addProperty(key, "minecraft:" + id + "_empty");
+        if (target < 42 && (id.equals("block/bee_nest_empty") || id.equals("block/beehive_empty")))
+            object.addProperty(key, "minecraft:" + id.substring(0, id.length() - 6));
         if (!id.startsWith("item/")) return;
+        if (target < 46 && (id.equals("item/clock_00") || id.equals("item/compass_16") || id.equals("item/recovery_compass_16")))
+            object.addProperty(key, "minecraft:" + id.substring(0, id.length() - 3));
         if (target >= 46 && id.endsWith("_darker_trim")) object.addProperty(key, "minecraft:" + id.replace("_darker_trim", "_trim"));
         if (target < 46 && id.endsWith("_trim") && !id.endsWith("_darker_trim")) {
             String material = id.substring(id.lastIndexOf('_', id.length() - 6) + 1, id.length() - 5);
@@ -230,10 +257,6 @@ final class ResourcePackRules {
                     && id.startsWith("item/" + (material.equals("gold") ? "golden" : material) + "_"))
                 object.addProperty(key, "minecraft:" + id.replace("_trim", "_darker_trim"));
         }
-        if (target >= 42 && (id.equals("block/bee_nest") || id.equals("block/beehive")))
-            object.addProperty(key, "minecraft:" + id + "_empty");
-        if (target < 42 && (id.equals("block/bee_nest_empty") || id.equals("block/beehive_empty")))
-            object.addProperty(key, "minecraft:" + id.substring(0, id.length() - 6));
         if (target >= 42 && id.equals("item/bundle_filled")) object.addProperty(key, "minecraft:item/bundle");
     }
 }

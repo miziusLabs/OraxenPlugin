@@ -33,15 +33,19 @@ final class SpriteSheetRules {
         return sheets;
     }
 
-    static void translate(Map<String, byte[]> files) {
+    static void translate(Map<String, byte[]> files, int sourceFormat) {
         String root = "assets/minecraft/textures/";
         SHEETS.forEach((sheet, sprites) -> {
             String path = root + sheet;
             try {
                 if (files.containsKey(path)) {
+                    // Since 1.20.2 the GUI background can still be present, with
+                    // blank space where the separate progress sprites used to be.
+                    boolean gui = sheet.startsWith("gui/");
+                    if (gui && sourceFormat >= 18) return;
                     if (sprites.stream().allMatch(sprite -> files.containsKey(root + sprite.path))) return;
                     BufferedImage image = ImageIO.read(new ByteArrayInputStream(files.get(path)));
-                    int width = sheet.startsWith("gui/") ? 256 : 128;
+                    int width = gui ? 256 : 128;
                     int height = sheet.startsWith("environment/") ? 64 : width;
                     if (image == null || image.getWidth() % width != 0) return;
                     int scale = image.getWidth() / width;
@@ -50,6 +54,7 @@ final class SpriteSheetRules {
                         if (files.containsKey(root + sprite.path)) continue;
                         BufferedImage crop = image.getSubimage(sprite.x * scale, sprite.y * scale,
                                 sprite.width * scale, sprite.height * scale);
+                        if (gui && sourceFormat == 0 && transparent(crop)) continue;
                         files.put(root + sprite.path, png(crop));
                     }
                 } else if (!sheet.startsWith("gui/") && sprites.stream().allMatch(sprite -> files.containsKey(root + sprite.path))) {
@@ -61,6 +66,13 @@ final class SpriteSheetRules {
                 Logs.debug(exception);
             }
         });
+    }
+
+    private static boolean transparent(BufferedImage image) {
+        for (int y = 0; y < image.getHeight(); y++)
+            for (int x = 0; x < image.getWidth(); x++)
+                if ((image.getRGB(x, y) >>> 24) != 0) return false;
+        return true;
     }
 
     private static void combine(Map<String, byte[]> files, String root, String sheet, List<Sprite> sprites) throws IOException {

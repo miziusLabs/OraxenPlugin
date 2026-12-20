@@ -218,9 +218,10 @@ public class ResourcePack {
             packWorker.submit(() -> {
                 try {
                     if (shutdownRequested) return;
-                    postProcessOutputAsyncSafe(output, modelEngineFolder);
+                    PackTranslation translation = mergeUploadedPacks(output, modelEngineFolder);
+                    postProcessOutputAsyncSafe(output);
                     if (shutdownRequested) return;
-                    SchedulerUtil.runTask(() -> finishPackOutputOnMain(packWorker, output));
+                    SchedulerUtil.runTask(() -> finishPackOutputOnMain(packWorker, output, translation));
                 } catch (Exception | LinkageError exception) {
                     handleGenerationFailure(packWorker, "async pack post-processing", exception);
                 }
@@ -230,7 +231,7 @@ public class ResourcePack {
         }
     }
 
-    private void finishPackOutputOnMain(ExecutorService packWorker, List<VirtualFile> output) {
+    private void finishPackOutputOnMain(ExecutorService packWorker, List<VirtualFile> output, PackTranslation translation) {
         if (shutdownRequested) {
             finishGeneration();
             return;
@@ -241,23 +242,23 @@ public class ResourcePack {
             OraxenPackGeneratedEvent event = new OraxenPackGeneratedEvent(output);
             event.callEvent();
             output = event.getOutput();
-            writePackAsync(packWorker, output);
+            writePackAsync(packWorker, output, translation);
         } catch (Exception | LinkageError exception) {
             handleGenerationFailure(packWorker, "sync pack finalization", exception);
         }
     }
 
-    private void writePackAsync(ExecutorService packWorker, List<VirtualFile> output) {
+    private void writePackAsync(ExecutorService packWorker, List<VirtualFile> output, PackTranslation translation) {
         try {
             packWorker.submit(() -> {
                 try {
                     if (shutdownRequested) return;
                     File packFile = resolvePackFile();
-                    if (multiVersionResolved) {
+                    if (translation != null) {
                         var generator = new MultiVersionPackGenerator(packFolder, packFile,
                                 textShaderGenerator.getGeneratedCoreShaderHashes());
                         boolean switching = OraxenPlugin.get().getUploadManager() != null;
-                        if (generator.writeVersions(output, switching, mergedImportOverlayEntries))
+                        if (generator.writeVersions(output, switching, mergedImportOverlayEntries, translation))
                             usePackFile(packFile);
                         finishGeneration();
                         return;
@@ -453,8 +454,7 @@ public class ResourcePack {
 
     }
 
-    private void postProcessOutputAsyncSafe(List<VirtualFile> output, File modelEngineFolder) {
-        mergeUploadedPacks(output, modelEngineFolder);
+    private void postProcessOutputAsyncSafe(List<VirtualFile> output) {
         JsonObject globalLang = loadGlobalLang();
         PackPipeline.processSnapshots(output, snapshot -> convertGlobalLang(snapshot, globalLang));
         Map<String, Set<String>> malformedFilesByLayer = Settings.VERIFY_PACK_FILES.toBool()
@@ -1162,12 +1162,12 @@ public class ResourcePack {
         return modelEngine != null && modelEngine.isEnabled() ? modelEngine.getDataFolder() : null;
     }
 
-    private void mergeUploadedPacks(List<VirtualFile> output, File modelEngineFolder) {
+    private PackTranslation mergeUploadedPacks(List<VirtualFile> output, File modelEngineFolder) {
         mergedImportOverlayEntries = new JsonArray();
         boolean preserveNativeOverlays = isMcmetaGenerationDisabled();
         PackMerger packMerger = new PackMerger(packFolder, packExclusions);
-        if (multiVersionResolved) packMerger.translateVersions();
-        else packMerger.setConvertLegacyItemModels(VersionUtil.atOrAbove("1.21.4")
+        PackTranslation translation = multiVersionResolved ? packMerger.translateVersions() : null;
+        if (translation == null) packMerger.setConvertLegacyItemModels(VersionUtil.atOrAbove("1.21.4")
                 && AppearanceMode.shouldGenerateVanillaItemDefinitions());
         packMerger.mergeUploadedPacks();
         if (modelEngineFolder != null) {
@@ -1203,6 +1203,7 @@ public class ResourcePack {
             }
             file.setInputStream(new ByteArrayInputStream(metadata.toString().getBytes(StandardCharsets.UTF_8)));
         }
+        return translation;
     }
 
     private JsonObject loadGlobalLang() {

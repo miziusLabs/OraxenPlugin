@@ -20,12 +20,13 @@ import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
 
 /**
  * Vanilla routing at the 1.21.4 item-definition boundary. The lookup contains item IDs,
- * their model paths and tint values from format 46. It must work even on servers whose
+ * their model paths, sprite paths and tint values from format 46. It must work even on servers whose
  * Material enum predates those items. Keep animated and special renderers out of the
  * simple item/block lists, since their fallbacks need more than a single model.
  */
 final class VanillaItemFormats {
     private static final Map<String, String> MODELS = new HashMap<>();
+    private static final Map<String, String> TEXTURES = new HashMap<>();
     private static final JsonObject EGGS;
     private static final JsonObject COLORS;
     private static final Set<String> GRASS = Set.of("grass_block", "short_grass", "tall_grass", "fern", "large_fern");
@@ -35,6 +36,8 @@ final class VanillaItemFormats {
             for (JsonElement item : data.getAsJsonArray("items")) MODELS.put(item.getAsString(), "item/" + item.getAsString());
             for (JsonElement item : data.getAsJsonArray("blocks")) MODELS.put(item.getAsString(), "block/" + item.getAsString());
             data.getAsJsonObject("redirects").entrySet().forEach(entry -> MODELS.put(entry.getKey(), entry.getValue().getAsString()));
+            for (JsonElement item : data.getAsJsonArray("block_textures")) TEXTURES.put(item.getAsString(), "block/" + item.getAsString());
+            data.getAsJsonObject("texture_redirects").entrySet().forEach(entry -> TEXTURES.put(entry.getKey(), entry.getValue().getAsString()));
             EGGS = data.getAsJsonObject("eggs");
             COLORS = data.getAsJsonObject("colors");
         } catch (IOException exception) {
@@ -46,6 +49,10 @@ final class VanillaItemFormats {
 
     static String modelPath(String name) {
         return MODELS.get(name);
+    }
+
+    static String texturePath(String name) {
+        return TEXTURES.getOrDefault(name, "item/" + name);
     }
 
     static JsonObject fallback(String name) {

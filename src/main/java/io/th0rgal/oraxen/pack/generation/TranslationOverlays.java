@@ -18,7 +18,7 @@ final class TranslationOverlays {
     private static final byte[] EMPTY_ATLAS = "{\"sources\":[]}".getBytes(StandardCharsets.UTF_8);
 
     private record Range(long start, long end) {}
-    private record Layer(long start, long end, Map<String, byte[]> files) {}
+    private record Layer(String prefix, long start, long end, Map<String, byte[]> files) {}
 
     private final Map<String, byte[]> output;
     private final JsonArray declarations;
@@ -38,7 +38,7 @@ final class TranslationOverlays {
             if (ResourcePackRules.supports(asset.path()) || asset.path().equals(BLOCKS) || asset.path().equals(ITEMS))
                 folders.computeIfAbsent(asset.prefix(), ignored -> new LinkedHashMap<>()).put(asset.path(), bytes);
         });
-        layers.add(new Layer(FIRST, END, folders.getOrDefault("", Map.of())));
+        layers.add(new Layer("", FIRST, END, folders.getOrDefault("", Map.of())));
         boundaries.add(FIRST);
         boundaries.add(END);
         for (int format : ResourcePackRules.BOUNDARIES) boundaries.add(format * MINOR_SCALE);
@@ -55,15 +55,19 @@ final class TranslationOverlays {
             if (start >= end) continue;
             boundaries.add(start);
             boundaries.add(end);
-            layers.add(new Layer(start, end, folders.get(prefix)));
+            layers.add(new Layer(prefix, start, end, folders.get(prefix)));
         }
     }
 
     static boolean apply(Map<String, byte[]> files, JsonObject metadata) {
+        return apply(files, metadata, Set.of());
+    }
+
+    static boolean apply(Map<String, byte[]> files, JsonObject metadata, Set<String> legacyOnly) {
         JsonObject overlays = metadata.get("overlays") instanceof JsonObject section ? section : new JsonObject();
         JsonArray entries = overlays.get("entries") instanceof JsonArray array ? array : new JsonArray();
         TranslationOverlays translator = new TranslationOverlays(files, entries);
-        translator.compile();
+        translator.compile(legacyOnly);
         if (translator.added.isEmpty()) return false;
         overlays.add("entries", PackMcmetaUtils.normalizeOverlayEntries(entries));
         metadata.add("overlays", overlays);
@@ -99,7 +103,7 @@ final class TranslationOverlays {
         return excluded;
     }
 
-    private void compile() {
+    private void compile(Set<String> legacyOnly) {
         // Read each original independently. A lossy downgrade must never feed the next upgrade.
         // Aliased files can share bytes but have different path-specific translation rules.
         record Source(String path, byte[] bytes) {}
@@ -112,7 +116,10 @@ final class TranslationOverlays {
             int format = (int) (point / MINOR_SCALE);
             Map<String, byte[]> active = new LinkedHashMap<>();
             for (Layer layer : layers) {
-                if (layer.start <= point && point < layer.end) active.putAll(layer.files);
+                if (point < layer.start || point >= layer.end) continue;
+                layer.files.forEach((path, bytes) -> {
+                    if (format < 46 || !legacyOnly.contains(layer.prefix + path)) active.put(path, bytes);
+                });
             }
             Map<String, byte[]> changes = new LinkedHashMap<>();
             for (var entry : active.entrySet()) {

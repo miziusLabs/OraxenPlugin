@@ -25,7 +25,6 @@ public class PackMerger {
     private final JsonObject languageMetadata = new JsonObject();
     private final JsonObject filterMetadata = new JsonObject();
     private final JsonObject sodiumMetadata = new JsonObject();
-    private final Map<String, Map<String, byte[]>> overlaySnapshots = new LinkedHashMap<>();
     private boolean convertLegacyItemModels;
     private PackTranslation translation;
     private boolean shaderWarningShown;
@@ -45,8 +44,9 @@ public class PackMerger {
         this.convertLegacyItemModels = convertLegacyItemModels;
     }
 
-    void translateVersions() {
+    PackTranslation translateVersions() {
         translation = new PackTranslation();
+        return translation;
     }
 
     public List<VirtualFile> mergeUploadedPacks() {
@@ -114,6 +114,14 @@ public class PackMerger {
                 }
                 Map<String, byte[]> base = collect(entries, root, applyExclusions);
                 if (includeIcon && (!applyExclusions || !exclusions.matches("pack.png")) && entries.containsKey(root + "pack.png")) base.put("pack.png", entries.get(root + "pack.png"));
+                // Filter the inputs too. Otherwise a blocked source can survive under a
+                // translated path, even after the normal filter pass over merged files.
+                if (translation != null && metadata.has("filter")) {
+                    for (Layer lower : layers) {
+                        applyFilters(lower.base, metadata);
+                        for (Overlay overlay : lower.overlays) applyFilters(overlay.files, metadata);
+                    }
+                }
                 layers.add(new Layer(base, overlays, metadata,
                         root.isEmpty() ? source : source + "/" + root.substring(0, root.length() - 1)));
                 if (metadata.has("language") && metadata.get("language").isJsonObject())
@@ -308,8 +316,8 @@ public class PackMerger {
 
     private List<VirtualFile> buildFiles(Set<PackOverride> overrides) {
         while (!mergedOverlayEntries.isEmpty()) mergedOverlayEntries.remove(0);
-        overlaySnapshots.clear();
-        Map<String, byte[]> base = resolve(null, overrides);
+        if (translation != null) translation.resetSnapshots();
+        Map<String, byte[]> base = resolve(null, "", overrides);
         TreeSet<Long> boundaries = new TreeSet<>();
         for (Layer layer : layers) for (Overlay overlay : layer.overlays) {
             boundaries.add(overlay.min);
@@ -328,7 +336,11 @@ public class PackMerger {
             long min = points.get(index);
             long max = index + 1 < points.size() ? points.get(index + 1) - 1 : MAX_FORMAT;
             if (layers.stream().noneMatch(layer -> layer.overlays.stream().anyMatch(overlay -> overlay.min <= min && min <= overlay.max))) continue;
-            Map<String, byte[]> snapshot = resolve(min, overrides);
+            String directory;
+            do {
+                directory = "oraxen_import_" + nextOverlayDirectory++;
+            } while (!usedDirectories.add(directory));
+            Map<String, byte[]> snapshot = resolve(min, directory + "/", overrides);
             // Missing files still inherit the base pack. Mask removed additive
             // resources and metadata with an empty resource in the overlay. Equipment has no valid empty definition.
             base.forEach((path, bytes) -> {
@@ -336,12 +348,6 @@ public class PackMerger {
                 if (((!type.isEmpty() && !type.equals("equipment")) || path.endsWith(".png.mcmeta")) && !snapshot.containsKey(path))
                     snapshot.put(path, emptyResource(type).toString().getBytes(StandardCharsets.UTF_8));
             });
-            String directory;
-            do {
-                directory = "oraxen_import_" + nextOverlayDirectory++;
-            } while (usedDirectories.contains(directory));
-            usedDirectories.add(directory);
-            overlaySnapshots.put(directory, snapshot);
             JsonObject declaration = new JsonObject();
             declaration.addProperty("directory", directory);
             addRange(declaration, min, max);
@@ -385,7 +391,7 @@ public class PackMerger {
         return result;
     }
 
-    private Map<String, byte[]> resolve(Long version, Set<PackOverride> overrides) {
+    private Map<String, byte[]> resolve(Long version, String prefix, Set<PackOverride> overrides) {
         Map<String, byte[]> result = new LinkedHashMap<>();
         Map<String, String> sources = overrides == null ? null : new HashMap<>();
         for (Layer layer : layers) {
@@ -393,14 +399,18 @@ public class PackMerger {
             Map<String, byte[]> active = new LinkedHashMap<>(layer.base);
             if (version != null) for (Overlay overlay : layer.overlays)
                 if (overlay.min <= version && version <= overlay.max) replaceAll(active, overlay.files);
-            if (translation != null)
-                active = translation.translateLayer(active, result, layer.metadata, layer.source,
-                        Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool()));
-            else if (convertLegacyItemModels)
+            Set<String> mergedModels = Set.of();
+            if (translation != null) {
+                boolean mergeDuplicates = Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool());
+                var translated = translation.translateLayer(active, result, layer.metadata, layer.source, mergeDuplicates);
+                active = translated.files();
+                mergedModels = translated.mergedModels();
+            } else if (convertLegacyItemModels)
                 active = ItemModelMerger.convertLegacyLayer(active, result,
                         Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool()));
-            mergeAll(result, active, layer.source, sources, overrides);
+            mergeAll(result, active, layer.source, sources, overrides, mergedModels);
         }
+        if (translation != null) translation.rememberSnapshot(prefix, result);
         return result;
     }
 
@@ -432,7 +442,7 @@ public class PackMerger {
     }
 
     private void mergeAll(Map<String, byte[]> lower, Map<String, byte[]> higher, String source,
-                          Map<String, String> sources, Set<PackOverride> overrides) {
+                          Map<String, String> sources, Set<PackOverride> overrides, Set<String> mergedModels) {
         Map<String, byte[]> shaders = mergeShaderGroups(lower, higher);
         higher.forEach((path, bytes) -> {
             if (!path.endsWith(".mcmeta")) lower.remove(path + ".mcmeta");
@@ -444,7 +454,7 @@ public class PackMerger {
                 type = "equipment";
             if (!type.isEmpty() && !validResource(type, high)) return;
             byte[] incoming = bytes;
-            boolean merged = false;
+            boolean merged = mergedModels.contains(path);
             if (shaders.containsKey(path)) {
                 bytes = shaders.get(path);
                 merged = true;
@@ -455,7 +465,7 @@ public class PackMerger {
                     bytes = PackAssetMerger.mergeJson(path, low, high).toString().getBytes(StandardCharsets.UTF_8);
                     merged = true;
                 }
-            } else if (Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool())) {
+            } else if (!merged && Boolean.TRUE.equals(Settings.MERGE_DUPLICATES.toBool())) {
                 high = object(bytes);
                 JsonObject low = object(previous);
                 if (high != null && low != null) {

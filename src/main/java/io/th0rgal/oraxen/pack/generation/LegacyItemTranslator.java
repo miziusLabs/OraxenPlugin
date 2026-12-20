@@ -9,6 +9,7 @@ import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import static io.th0rgal.oraxen.pack.generation.ResourcePackRules.id;
@@ -28,12 +29,38 @@ final class LegacyItemTranslator {
         return unsupported;
     }
 
-    JsonObject translate(JsonObject definition, JsonObject existing) {
+    JsonObject translate(JsonObject definition, JsonObject existing, JsonArray lowerRules) {
         visit(definition.getAsJsonObject("model"), new JsonObject());
-        if (overrides.isEmpty() && (baseModel == null || isSelf(baseModel) || existing != null)) return null;
+        boolean redirected = baseModel != null && !isSelf(baseModel);
+        if (overrides.isEmpty() && !redirected && (baseModel == null || lowerRules == null)) return null;
 
-        JsonObject model = existing == null ? defaultModel() : existing.deepCopy();
-        if (!overrides.isEmpty()) model.add("overrides", overrides);
+        JsonArray rules = overrides;
+        if (lowerRules != null) {
+            // A leading unconditional rule is the previous fallback. Keep the
+            // threshold rules, but let the higher definition set its own default.
+            if (baseModel != null && !lowerRules.isEmpty()
+                    && lowerRules.get(0) instanceof JsonObject first
+                    && first.get("predicate") instanceof JsonObject predicate
+                    && predicate.size() == 0) lowerRules.remove(0);
+            rules = ItemModelMerger.mergeOverrides(overrides, lowerRules);
+        }
+        // Any surviving self-reference, including one inherited from a lower
+        // pack, resolves to the geometry of this file on legacy clients.
+        boolean separateFallback = redirected && (existing != null || rules.asList().stream()
+                .anyMatch(rule -> isSelf(id(rule.getAsJsonObject(), "model"))));
+        JsonObject model;
+        if (existing != null) model = existing.deepCopy();
+        else if (redirected && !separateFallback) {
+            model = new JsonObject();
+            model.addProperty("parent", baseModel);
+        } else model = defaultModel();
+        if (separateFallback) {
+            JsonObject fallback = new JsonObject();
+            fallback.add("predicate", new JsonObject());
+            fallback.addProperty("model", baseModel);
+            rules.asList().addFirst(fallback);
+        }
+        if (!rules.isEmpty()) model.add("overrides", rules);
         return model;
     }
 
@@ -124,33 +151,33 @@ final class LegacyItemTranslator {
     private void select(JsonObject node, JsonObject predicates) {
         String property = id(node, "property");
         if (property.equals("trim_material")) {
-            visit(node.getAsJsonObject("fallback"), predicates);
+            JsonObject previous = node.getAsJsonObject("fallback");
+            visit(previous, predicates);
             for (int i = 0; i < VanillaItemFormats.LEGACY_TRIMS.size(); i++) {
                 String material = VanillaItemFormats.LEGACY_TRIMS.get(i);
-                for (JsonElement value : node.getAsJsonArray("cases")) {
-                    JsonObject entry = value.getAsJsonObject();
-                    if (!matches(entry.get("when"), "minecraft:" + material) && !matches(entry.get("when"), material)) continue;
-                    JsonObject branch = predicates.deepCopy();
-                    branch.addProperty("trim_type", BigDecimal.valueOf(i + 1, 1));
-                    visit(entry.getAsJsonObject("model"), branch);
-                }
+                JsonObject model = selected(node, material);
+                if (Objects.equals(model, previous)) continue;
+                JsonObject branch = predicates.deepCopy();
+                branch.addProperty("trim_type", BigDecimal.valueOf(i + 1, 1));
+                visit(model, branch);
+                previous = model;
             }
             return;
         }
         if (property.equals("block_state")) {
             String state = id(node, "block_state_property");
             if (state.equals("level") || state.equals("honey_level")) {
-                visit(node.getAsJsonObject("fallback"), predicates);
+                JsonObject previous = node.getAsJsonObject("fallback");
+                visit(previous, predicates);
                 int scale = state.equals("level") ? 16 : 5;
                 int maximum = state.equals("level") ? 15 : 5;
                 for (int level = 0; level <= maximum; level++) {
-                    for (JsonElement value : node.getAsJsonArray("cases")) {
-                        JsonObject entry = value.getAsJsonObject();
-                        if (!matches(entry.get("when"), String.valueOf(level))) continue;
-                        JsonObject branch = predicates.deepCopy();
-                        branch.addProperty(state, (double) level / scale);
-                        visit(entry.getAsJsonObject("model"), branch);
-                    }
+                    JsonObject model = selected(node, String.valueOf(level));
+                    if (Objects.equals(model, previous)) continue;
+                    JsonObject branch = predicates.deepCopy();
+                    branch.addProperty(state, (double) level / scale);
+                    visit(model, branch);
+                    previous = model;
                 }
                 return;
             }
@@ -164,22 +191,33 @@ final class LegacyItemTranslator {
                 }
             }
         }
-        visit(node.getAsJsonObject("fallback"), predicates);
+        JsonObject previous = node.getAsJsonObject("fallback");
+        visit(previous, predicates);
         if (!property.equals("charge_type")) {
             unsupported = true;
             return;
         }
         // A rocket is also charged, so the rocket override must come last.
         for (String charge : List.of("arrow", "rocket")) {
-            for (JsonElement value : node.getAsJsonArray("cases")) {
-                JsonObject entry = value.getAsJsonObject();
-                if (!matches(entry.get("when"), charge)) continue;
-                JsonObject branch = predicates.deepCopy();
-                branch.addProperty("charged", 1);
-                if (charge.equals("rocket")) branch.addProperty("firework", 1);
-                visit(entry.getAsJsonObject("model"), branch);
-            }
+            JsonObject model = selected(node, charge);
+            if (Objects.equals(model, previous)) continue;
+            JsonObject branch = predicates.deepCopy();
+            branch.addProperty("charged", 1);
+            if (charge.equals("rocket")) branch.addProperty("firework", 1);
+            visit(model, branch);
+            previous = model;
         }
+    }
+
+    // Legacy predicates are thresholds. An omitted case after an explicit one
+    // needs its own threshold to switch back to the selector's fallback.
+    private static JsonObject selected(JsonObject node, String value) {
+        for (JsonElement element : node.getAsJsonArray("cases")) {
+            JsonObject entry = element.getAsJsonObject();
+            if (matches(entry.get("when"), value) || matches(entry.get("when"), "minecraft:" + value))
+                return entry.getAsJsonObject("model");
+        }
+        return node.getAsJsonObject("fallback");
     }
 
     private static boolean matches(JsonElement when, String expected) {
@@ -193,16 +231,15 @@ final class LegacyItemTranslator {
 
     private JsonObject defaultModel() {
         JsonObject model = new JsonObject();
-        if (baseModel != null && !isSelf(baseModel)) {
-            model.addProperty("parent", baseModel);
-            return model;
-        }
+        if (item.equals("air")) return model;
         String parent = switch (item) {
             case "shield", "conduit", "chest", "ender_chest", "trapped_chest", "decorated_pot" -> "builtin/entity";
             case "player_head", "creeper_head", "dragon_head", "piglin_head", "zombie_head",
                     "skeleton_skull", "wither_skeleton_skull" -> "item/template_skull";
             case "fishing_rod", "carrot_on_a_stick", "warped_fungus_on_a_stick" -> "item/handheld_rod";
             case "shulker_box" -> "item/template_shulker_box";
+            case "big_dripleaf" -> "block/big_dripleaf";
+            case "small_dripleaf" -> "block/small_dripleaf_top";
             case "beehive", "bee_nest" -> "block/" + item + "_empty";
             default -> {
                 if (item.endsWith("_bed")) yield "item/template_bed";
@@ -215,16 +252,10 @@ final class LegacyItemTranslator {
         model.addProperty("parent", "minecraft:" + parent);
         if (parent.startsWith("item/template_") || parent.equals("builtin/entity") || parent.startsWith("block/")) return model;
         JsonObject textures = new JsonObject();
-        String texture = switch (item) {
-            case "clock" -> "clock_00";
-            case "compass", "recovery_compass" -> item + "_16";
-            case "crossbow" -> "crossbow_standby";
-            case "debug_stick" -> "stick";
-            case "enchanted_golden_apple" -> "golden_apple";
-            default -> item;
-        };
-        textures.addProperty("layer0", "minecraft:item/" + texture);
-        if (Set.of("potion", "splash_potion", "lingering_potion").contains(item)) {
+        textures.addProperty("layer0", "minecraft:" + VanillaItemFormats.texturePath(item));
+        if (item.equals("tipped_arrow")) {
+            textures.addProperty("layer1", "minecraft:item/tipped_arrow_base");
+        } else if (Set.of("potion", "splash_potion", "lingering_potion").contains(item)) {
             textures.addProperty("layer0", "minecraft:item/potion_overlay");
             textures.addProperty("layer1", "minecraft:item/" + item);
         } else if (item.matches("leather_(helmet|chestplate|leggings|boots)") || item.equals("firework_star")) {
