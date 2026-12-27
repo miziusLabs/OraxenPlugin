@@ -165,7 +165,6 @@ dependencies {
         exclude("com.google.code.gson", "gson")
     }
     testImplementation(oraxenLibs.commons.io)
-    testImplementation(oraxenLibs.commons.lang3)
     testImplementation(oraxenLibs.spring.expression)
     testImplementation(oraxenLibs.janino)
     testImplementation("net.kyori:adventure-api:4.18.0")

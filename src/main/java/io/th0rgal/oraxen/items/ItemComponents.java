@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.items;
 
+import io.th0rgal.oraxen.utils.Numbers;
 import io.th0rgal.oraxen.nms.NMSHandler;
 import io.th0rgal.oraxen.nms.NMSHandlers;
 import io.th0rgal.oraxen.utils.AdventureUtils;
@@ -7,7 +8,6 @@ import io.th0rgal.oraxen.utils.MinecraftVersion;
 import io.th0rgal.oraxen.utils.OraxenYaml;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.bukkit.*;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.inventory.ItemStack;
@@ -259,8 +259,8 @@ public final class ItemComponents {
         Map<String, Object> effect = componentMap(value);
         if (effect == null) return value;
         return Map.of("id", normalizeId(String.valueOf(id)),
-                "duration", NumberUtils.toInt(String.valueOf(effect.get("duration")), 1) * 20,
-                "amplifier", NumberUtils.toInt(String.valueOf(effect.get("amplifier")), 0),
+                "duration", Numbers.parseInt(String.valueOf(effect.get("duration")), 1) * 20,
+                "amplifier", Numbers.parseInt(String.valueOf(effect.get("amplifier")), 0),
                 "ambient", Boolean.parseBoolean(String.valueOf(effect.getOrDefault("ambient", false))),
                 "show_particles", Boolean.parseBoolean(String.valueOf(effect.getOrDefault("show_particles", true))),
                 "show_icon", Boolean.parseBoolean(String.valueOf(effect.getOrDefault("show_icon", true))));
@@ -364,7 +364,7 @@ public final class ItemComponents {
         }
         item.setDamagedOnBlockBreak(Boolean.TRUE.equals(data.get("damage_block_break")));
         item.setDamagedOnEntityHit(Boolean.TRUE.equals(data.get("damage_entity_hit")));
-        item.setDurability(Math.max(1, NumberUtils.toInt(String.valueOf(data.get("value")), 1)));
+        item.setDurability(Math.max(1, Numbers.parseInt(String.valueOf(data.get("value")), 1)));
     }
 
     private void handleLegacyComponents(final ItemBuilder item, final ConfigurationSection components) {
@@ -446,7 +446,7 @@ public final class ItemComponents {
         toolComponent.setDefaultMiningSpeed(Math.max((float) toolSection.getDouble("default_mining_speed", 1.0), 0f));
 
         for (final Map<?, ?> ruleEntry : toolSection.getMapList("rules")) {
-            final float speed = NumberUtils.toFloat(String.valueOf(ruleEntry.get("speed")), 1f);
+            final float speed = Numbers.parseFloat(String.valueOf(ruleEntry.get("speed")), 1f);
             final boolean correctForDrops = Boolean.parseBoolean(String.valueOf(ruleEntry.get("correct_for_drops")));
             final Set<Material> materials = new HashSet<>();
             final Set<Tag<Material>> tags = new HashSet<>();

@@ -1,11 +1,11 @@
 package io.th0rgal.oraxen.pack.generation;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.th0rgal.oraxen.utils.VirtualFile;
-import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,8 +46,8 @@ public final class AtlasDependencyResolver {
         public static @NotNull TextureRef parse(@NotNull String rawRef) {
             String trimmed = rawRef.trim();
             if (trimmed.contains(":")) {
-                String ns = StringUtils.substringBefore(trimmed, ":");
-                String p = StringUtils.substringAfter(trimmed, ":");
+                String ns = TextParts.before(trimmed, ":");
+                String p = TextParts.after(trimmed, ":");
                 return new TextureRef(ns.isEmpty() ? "minecraft" : ns, p);
             }
             return new TextureRef("minecraft", trimmed);
@@ -430,8 +430,8 @@ public final class AtlasDependencyResolver {
     }
 
     private static @Nullable TextureRef textureRefFromPackPath(String path) {
-        String namespace = StringUtils.substringBetween(path, "assets/", "/textures/");
-        String relPath = StringUtils.substringAfter(path, "/textures/");
+        String namespace = TextParts.between(path, "assets/", "/textures/");
+        String relPath = TextParts.after(path, "/textures/");
         if (namespace == null || relPath == null || relPath.isEmpty()) {
             return null;
         }
@@ -439,8 +439,8 @@ public final class AtlasDependencyResolver {
     }
 
     static @Nullable String modelKeyFromPackPath(String path) {
-        String namespace = StringUtils.substringBetween(path, "assets/", "/models/");
-        String relPath = StringUtils.substringAfter(path, "/models/");
+        String namespace = TextParts.between(path, "assets/", "/models/");
+        String relPath = TextParts.after(path, "/models/");
         if (namespace == null || relPath == null || !relPath.endsWith(".json")) {
             return null;
         }

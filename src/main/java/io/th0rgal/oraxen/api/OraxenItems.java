@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.api;
 
+import io.th0rgal.oraxen.utils.Numbers;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.configs.Message;
 import io.th0rgal.oraxen.configs.Settings;
@@ -14,7 +15,6 @@ import io.th0rgal.oraxen.pack.generation.DuplicationHandler;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -216,7 +216,7 @@ public class OraxenItems {
                             Message.ITEM_NOT_FOUND.log(AdventureUtils.tagResolver("item", param[1]));
                     }
                     case "amount" -> {
-                        int parsed = NumberUtils.toInt(param[1], 0);
+                        int parsed = Numbers.parseInt(param[1], 0);
                         if (parsed > 0) amount = parsed;
                         else Logs.logWarning("Ignoring invalid item amount \"<blue>" + param[1] + "</blue>\", it must be greater than 0.");
                     }

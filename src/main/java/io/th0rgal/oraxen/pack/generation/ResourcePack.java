@@ -22,7 +22,6 @@ import io.th0rgal.oraxen.utils.customarmor.TrimArmorDatapack;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import net.kyori.adventure.key.Key;
 import org.apache.commons.io.FileUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.Plugin;
 
@@ -840,7 +839,7 @@ public class ResourcePack {
 
     private boolean isSuitable(String entryName, Set<String> foldersToExtract) {
         if (LegacyArmorTextures.isLegacyPackResource(entryName)) return false;
-        String name = StringUtils.substringAfter(entryName, "pack/").split("/")[0];
+        String name = TextParts.after(entryName, "pack/").split("/")[0];
         return foldersToExtract.contains(name);
     }
 

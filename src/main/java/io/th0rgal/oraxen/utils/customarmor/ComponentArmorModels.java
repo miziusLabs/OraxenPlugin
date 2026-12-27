@@ -1,12 +1,12 @@
 package io.th0rgal.oraxen.utils.customarmor;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemBuilder;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.VirtualFile;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.EquipmentSlot;
@@ -86,7 +86,7 @@ public class ComponentArmorModels {
         for (Map.Entry<String, ItemBuilder> entry : OraxenItems.getEntries()) {
             String itemId = entry.getKey();
             ItemBuilder itemBuilder = entry.getValue();
-            String armorPrefix = StringUtils.substringBeforeLast(itemId, "_");
+            String armorPrefix = TextParts.beforeLast(itemId, "_");
             if (!armorPrefixes.contains(armorPrefix) || skippedArmorType.contains(armorPrefix)
                     || itemBuilder.isComponentUnset("equippable"))
                 continue;
@@ -129,7 +129,7 @@ public class ComponentArmorModels {
     private EquipmentSlot slotFromItem(String itemId, @Nullable ItemStack itemStack) {
         if (isElytraItem(itemId, itemStack))
             return EquipmentSlot.CHEST;
-        return switch (StringUtils.substringAfterLast(itemId, "_").toUpperCase(Locale.ENGLISH)) {
+        return switch (TextParts.afterLast(itemId, "_").toUpperCase(Locale.ENGLISH)) {
             case "HELMET" -> EquipmentSlot.HEAD;
             case "CHESTPLATE" -> EquipmentSlot.CHEST;
             case "LEGGINGS" -> EquipmentSlot.LEGS;
@@ -147,27 +147,27 @@ public class ComponentArmorModels {
     }
 
     private Set<String> armorPrefixes(List<VirtualFile> output) {
-        return output.stream().map(this::armorPrefix).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
+        return output.stream().map(this::armorPrefix).filter(value -> value != null && !value.isBlank()).collect(Collectors.toSet());
     }
 
     private Set<String> elytraPrefixes(List<VirtualFile> output) {
         return output.stream()
                 .filter(file -> file.getPath().endsWith("_elytra.png"))
                 .map(this::armorPrefix)
-                .filter(StringUtils::isNotBlank)
+                .filter(value -> value != null && !value.isBlank())
                 .collect(Collectors.toSet());
     }
 
     private String armorPrefix(VirtualFile virtualFile) {
         return virtualFile.getPath().endsWith("_armor_layer_1.png")
-                ? StringUtils.substringAfterLast(
-                        StringUtils.substringBefore(virtualFile.getPath(), "_armor_layer_1.png"), "/")
+                ? TextParts.afterLast(
+                        TextParts.before(virtualFile.getPath(), "_armor_layer_1.png"), "/")
                 : virtualFile.getPath().endsWith("_armor_layer_2.png")
-                        ? StringUtils.substringAfterLast(
-                                StringUtils.substringBefore(virtualFile.getPath(), "_armor_layer_2.png"), "/")
+                        ? TextParts.afterLast(
+                                TextParts.before(virtualFile.getPath(), "_armor_layer_2.png"), "/")
                         : virtualFile.getPath().endsWith("_elytra.png")
-                                ? StringUtils.substringAfterLast(
-                                        StringUtils.substringBefore(virtualFile.getPath(), "_elytra.png"), "/")
+                                ? TextParts.afterLast(
+                                        TextParts.before(virtualFile.getPath(), "_elytra.png"), "/")
                         : "";
     }
 }

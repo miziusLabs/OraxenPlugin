@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.glyphs;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import io.th0rgal.oraxen.fonts.*;
 
 import com.google.gson.JsonArray;
@@ -10,7 +11,6 @@ import io.th0rgal.oraxen.utils.logs.Logs;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -378,7 +378,7 @@ public class Glyph {
 
     private static String resolveTexturePath(String texture) {
         String basePath = texture.contains(":")
-                ? "assets/" + StringUtils.substringBefore(texture, ":") + "/textures/"
+                ? "assets/" + TextParts.before(texture, ":") + "/textures/"
                 : "textures/";
         String textureName = texture.contains(":") ? texture.split(":")[1] : texture;
         return basePath + textureName;

@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.utils.customarmor;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -17,7 +18,6 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.*;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
@@ -209,7 +209,7 @@ public class TrimArmorDatapack extends OraxenDatapack {
         for (ItemBuilder itemBuilder : OraxenItems.getItems()) {
             String itemID = OraxenItems.getIdByItem(itemBuilder);
             ItemStack itemStack = itemBuilder.build();
-            String armorPrefix = StringUtils.substringBeforeLast(itemID, "_");
+            String armorPrefix = TextParts.beforeLast(itemID, "_");
 
             if (skippedArmorType.contains(armorPrefix) || !isCustomTrimArmor(itemBuilder, itemStack))
                 continue;
@@ -308,16 +308,16 @@ public class TrimArmorDatapack extends OraxenDatapack {
     }
 
     private Set<String> armorPrefixes(List<VirtualFile> output) {
-        return output.stream().map(this::armorPrefix).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
+        return output.stream().map(this::armorPrefix).filter(value -> value != null && !value.isBlank()).collect(Collectors.toSet());
     }
 
     private String armorPrefix(VirtualFile virtualFile) {
         return virtualFile.getPath().endsWith("_armor_layer_1.png")
-                ? StringUtils.substringAfterLast(
-                        StringUtils.substringBefore(virtualFile.getPath(), "_armor_layer_1.png"), "/")
+                ? TextParts.afterLast(
+                        TextParts.before(virtualFile.getPath(), "_armor_layer_1.png"), "/")
                 : virtualFile.getPath().endsWith("_armor_layer_2.png")
-                        ? StringUtils.substringAfterLast(
-                                StringUtils.substringBefore(virtualFile.getPath(), "_armor_layer_2.png"), "/")
+                        ? TextParts.afterLast(
+                                TextParts.before(virtualFile.getPath(), "_armor_layer_2.png"), "/")
                         : "";
     }
 }

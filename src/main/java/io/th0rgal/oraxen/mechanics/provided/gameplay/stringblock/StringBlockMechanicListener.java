@@ -10,7 +10,6 @@ import io.th0rgal.oraxen.mechanics.provided.gameplay.limitedplacing.LimitedPlaci
 import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
 import io.th0rgal.oraxen.utils.*;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
-import org.apache.commons.lang3.Range;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -661,11 +660,9 @@ public class StringBlockMechanicListener implements Listener {
         final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, target.getState(), placedAgainst, item,
                 player, true, hand);
 
-        Range<Integer> worldHeightRange = Range.between(target.getWorld().getMinHeight(),
-                target.getWorld().getMaxHeight() - 1);
         if (mechanic != null && mechanic.isTall()) {
             if (!BlockHelpers.isReplaceable(blockAbove.getType())
-                    || !worldHeightRange.contains(blockAbove.getY()))
+                    || !BlockHelpers.isInBuildHeight(blockAbove))
                 blockPlaceEvent.setCancelled(true);
             else
                 blockAbove.setType(Material.TRIPWIRE);
@@ -674,7 +671,7 @@ public class StringBlockMechanicListener implements Listener {
             blockPlaceEvent.setCancelled(true);
         // if (player.getGameMode() == GameMode.ADVENTURE)
         // blockPlaceEvent.setCancelled(true);
-        if (!worldHeightRange.contains(target.getY()))
+        if (!BlockHelpers.isInBuildHeight(target))
             blockPlaceEvent.setCancelled(true);
 
         // Call the event and check if it is cancelled, if so reset BlockData

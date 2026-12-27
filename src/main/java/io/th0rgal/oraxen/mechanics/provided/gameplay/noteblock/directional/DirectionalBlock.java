@@ -2,7 +2,6 @@ package io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.directional;
 
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanicFactory;
-import org.apache.commons.lang3.Range;
 import org.bukkit.block.BlockFace;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -90,13 +89,13 @@ public class DirectionalBlock {
         double pitch = player.getLocation().getPitch();
         BlockFace face = BlockFace.SELF;
         if (!isLog()) {
-            if (Range.between(0.0, 45.0).contains(yaw) || yaw >= 315.0 || yaw >= -45.0 && yaw <= 0.0 || yaw <= -315.0)
+            if ((yaw >= 0.0 && yaw <= 45.0) || yaw >= 315.0 || yaw >= -45.0 && yaw <= 0.0 || yaw <= -315.0)
                 face = BlockFace.NORTH;
-            else if (Range.between(45.0, 135.0).contains(yaw) || Range.between(-315.0, -225.0).contains(yaw))
+            else if ((yaw >= 45.0 && yaw <= 135.0) || (yaw >= -315.0 && yaw <= -225.0))
                 face = BlockFace.EAST;
-            else if (Range.between(135.0, 225.0).contains(yaw) || Range.between(-225.0, -135.0).contains(yaw))
+            else if ((yaw >= 135.0 && yaw <= 225.0) || (yaw >= -225.0 && yaw <= -135.0))
                 face = BlockFace.SOUTH;
-            else if (Range.between(225.0, 315.0).contains(yaw) || Range.between(-135.0, -45.0).contains(yaw))
+            else if ((yaw >= 225.0 && yaw <= 315.0) || (yaw >= -135.0 && yaw <= -45.0))
                 face = BlockFace.WEST;
 
             if (isDropper()) face = (pitch <= -45.0) ? BlockFace.DOWN : (pitch >= 45.0) ? BlockFace.UP : face;
