@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.mechanics.provided.misc.food;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.compatibilities.provided.ecoitems.WrappedEcoItem;
 import io.th0rgal.oraxen.compatibilities.provided.mythiccrucible.WrappedCrucibleItem;
@@ -12,7 +13,6 @@ import io.th0rgal.oraxen.utils.PotionUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
 import net.Indyuce.mmoitems.MMOItems;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.inventory.ItemStack;
@@ -56,7 +56,7 @@ public class FoodMechanic extends Mechanic {
         String type = section.getName().toLowerCase(Locale.ROOT);
         PotionEffectType effectType = PotionUtils.getEffectType(type);
         if (effectType == null) {
-            Logs.logError("The potion effect <blue>" + section.getName() + "</blue> in <blue>" + StringUtils.substringBefore(section.getCurrentPath(), ".") + "</blue> is invalid.");
+            Logs.logError("The potion effect <blue>" + section.getName() + "</blue> in <blue>" + TextParts.before(section.getCurrentPath(), ".") + "</blue> is invalid.");
             return;
         }
 

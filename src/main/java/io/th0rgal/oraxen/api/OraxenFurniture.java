@@ -1,7 +1,6 @@
 package io.th0rgal.oraxen.api;
 
 import com.jeff_media.morepersistentdatatypes.DataType;
-import com.jeff_media.persistentdataserializer.PersistentDataSerializer;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemUpdater;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.BlockLocation;
@@ -25,7 +24,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic.*;
 import static io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic.PERSONAL_STORAGE_KEY;
@@ -459,14 +457,22 @@ public class OraxenFurniture {
             Entity newEntity = mechanic.place(entity.getLocation(), newItem, FurnitureMechanic.getFurnitureYaw(entity), oldFacing, true);
             if (newEntity == null) return;
 
-            // Copy old PDC to new PDC, skip keys that should not persist
-            List<Map<?, ?>> serializedPdc = PersistentDataSerializer.toMapList(oldPdc);
-            serializedPdc.removeIf(map -> Stream.of(MUSIC_DISC_KEY, EVOLUTION_KEY, STORAGE_KEY, PERSONAL_STORAGE_KEY).map(NamespacedKey::toString).noneMatch(map::containsValue));
-            PersistentDataSerializer.fromMapList(serializedPdc, newEntity.getPersistentDataContainer());
+            PersistentDataContainer newPdc = newEntity.getPersistentDataContainer();
+            copyData(oldPdc, newPdc, MUSIC_DISC_KEY, PersistentDataType.BYTE_ARRAY);
+            copyData(oldPdc, newPdc, EVOLUTION_KEY, PersistentDataType.INTEGER);
+            copyData(oldPdc, newPdc, STORAGE_KEY, PersistentDataType.BYTE_ARRAY);
+            copyData(oldPdc, newPdc, PERSONAL_STORAGE_KEY, PersistentDataType.BYTE_ARRAY);
             mechanic.restorePlacement(oldPdc.get(PLACEMENT_KEY, PersistentDataType.STRING), newEntity);
         } else {
             mechanic.syncModelRotation(entity);
         }
+    }
+
+    private static <T> void copyData(PersistentDataContainer source, PersistentDataContainer target,
+                                     NamespacedKey key, PersistentDataType<?, T> type) {
+        if (!source.has(key, type)) return;
+        T value = source.get(key, type);
+        if (value != null) target.set(key, type, value);
     }
 
     private static boolean hasSameHitboxes(List<Interaction> interactions, List<FurnitureMechanic.FurnitureHitbox> hitboxes) {

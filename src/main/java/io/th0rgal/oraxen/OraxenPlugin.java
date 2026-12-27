@@ -47,7 +47,6 @@ import io.th0rgal.oraxen.utils.customarmor.CustomArmorListener;
 import io.th0rgal.oraxen.utils.inventories.InvManager;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
-import org.apache.commons.lang3.SystemUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -179,7 +178,7 @@ public class OraxenPlugin extends JavaPlugin {
         studioSyncService.start();
         postLoading();
         try {
-            Message.PLUGIN_LOADED.log(AdventureUtils.tagResolver("os", SystemUtils.OS_NAME + " " + SystemUtils.OS_VERSION));
+            Message.PLUGIN_LOADED.log(AdventureUtils.tagResolver("os", System.getProperty("os.name") + " " + System.getProperty("os.version")));
         } catch (Exception ignore) {
         }
         CompatibilitiesManager.enableNativeCompatibilities();

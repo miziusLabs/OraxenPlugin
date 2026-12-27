@@ -2,7 +2,6 @@ package io.th0rgal.oraxen.items;
 
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
 import com.jeff_media.morepersistentdatatypes.DataType;
-import com.jeff_media.persistentdataserializer.PersistentDataSerializer;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenFurniture;
 import io.th0rgal.oraxen.api.OraxenItems;
@@ -570,8 +569,15 @@ public class ItemUpdater implements Listener {
 
             // Keep runtime data such as spell charges, but let explicit PersistentData entries win.
             newItemBuilder.configuredTags().forEach(oldPdc::remove);
-            List<Map<?, ?>> oldPdcMap = PersistentDataSerializer.toMapList(oldPdc);
-            PersistentDataSerializer.fromMapList(oldPdcMap, itemPdc);
+            if (VersionUtil.atOrAbove("1.21.4")) {
+                oldPdc.copyTo(itemPdc, true);
+            } else {
+                try {
+                    itemPdc.readFromBytes(oldPdc.serializeToBytes(), false);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException("Could not copy item data", e);
+                }
+            }
 
             // If oldItem had all enchantments removed, don't restore configured enchantments
             if (oldMeta.getEnchants().isEmpty() && !newMeta.getEnchants().isEmpty()) {

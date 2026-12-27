@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.mechanics.provided.gameplay.storage;
 
+import com.google.common.base.Joiner;
 import com.jeff_media.morepersistentdatatypes.DataType;
 import com.ticxo.modelengine.api.ModelEngineAPI;
 import com.ticxo.modelengine.api.model.ActiveModel;
@@ -18,7 +19,6 @@ import io.th0rgal.oraxen.utils.ItemUtils;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import net.kyori.adventure.sound.Sound;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -121,7 +121,7 @@ public class StorageMechanic {
             return StorageType.valueOf(value.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             Logs.logWarning("Invalid storage type <blue>" + value + "</blue> in <blue>" + section.getCurrentPath() + "</blue>, using STORAGE");
-            Logs.logWarning("The valid types are <blue>" + StringUtils.join(StorageType.values(), ", ") + "</blue>");
+            Logs.logWarning("The valid types are <blue>" + Joiner.on(", ").join(StorageType.values()) + "</blue>");
             return StorageType.STORAGE;
         }
     }
