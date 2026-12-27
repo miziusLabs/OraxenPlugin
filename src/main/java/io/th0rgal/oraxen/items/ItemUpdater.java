@@ -568,7 +568,8 @@ public class ItemUpdater implements Listener {
             PersistentDataContainer oldPdc = oldMeta.getPersistentDataContainer();
             PersistentDataContainer itemPdc = itemMeta.getPersistentDataContainer();
 
-            // Transfer over all PDC entries from oldItem to newItem
+            // Keep runtime data such as spell charges, but let explicit PersistentData entries win.
+            newItemBuilder.configuredTags().forEach(oldPdc::remove);
             List<Map<?, ?>> oldPdcMap = PersistentDataSerializer.toMapList(oldPdc);
             PersistentDataSerializer.fromMapList(oldPdcMap, itemPdc);
 
@@ -585,12 +586,8 @@ public class ItemUpdater implements Listener {
                     itemMeta.addEnchant(entry.getKey(), entry.getValue(), true);
             }
 
-            if (!newItemBuilder.hasComponent("custom_model_data")) {
-                Integer cmd = CustomModelDataHelper.getCustomModelData(newMeta);
-                if (cmd == null)
-                    cmd = CustomModelDataHelper.getCustomModelData(oldMeta);
-                CustomModelDataHelper.setCustomModelData(itemMeta, cmd);
-            }
+            if (!newItemBuilder.hasComponent("custom_model_data") && !newItemBuilder.isComponentUnset("custom_model_data"))
+                CustomModelDataHelper.copyIfAbsent(oldMeta, itemMeta);
 
             // If OraxenItem has no lore, we should assume that 3rd-party plugin has added lore
             if (Settings.OVERRIDE_ITEM_LORE.toBool()) {
@@ -617,15 +614,15 @@ public class ItemUpdater implements Listener {
                 else leatherMeta.setColor(newLeatherMeta.getColor());
             }
 
-            if (itemMeta instanceof PotionMeta potionMeta && oldMeta instanceof PotionMeta oldPotionMeta) {
+            if (itemMeta instanceof PotionMeta potionMeta && !potionMeta.hasColor() && oldMeta instanceof PotionMeta oldPotionMeta) {
                 potionMeta.setColor(oldPotionMeta.getColor());
             }
 
-            if (itemMeta instanceof MapMeta mapMeta && oldMeta instanceof MapMeta oldMapMeta) {
+            if (itemMeta instanceof MapMeta mapMeta && !mapMeta.hasColor() && oldMeta instanceof MapMeta oldMapMeta) {
                 mapMeta.setColor(oldMapMeta.getColor());
             }
 
-            if (itemMeta instanceof ArmorMeta armorMeta && oldMeta instanceof ArmorMeta oldArmorMeta) {
+            if (itemMeta instanceof ArmorMeta armorMeta && !armorMeta.hasTrim() && oldMeta instanceof ArmorMeta oldArmorMeta) {
                 armorMeta.setTrim(oldArmorMeta.getTrim());
             }
 
