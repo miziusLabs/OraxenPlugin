@@ -59,11 +59,11 @@ public final class PackDispatchFilter {
      * Returns {@code true} when the configured stop list does not exclude a pre-join connection.
      */
     public static boolean canSendPackForConnection(Object connection) {
-        List<VersionLimit> limits = getConfiguredLimits();
-        if (limits.isEmpty()) return true;
+        return canSendProtocol(resolveProtocolVersion(connection));
+    }
 
-        Integer protocolVersion = resolveProtocolVersion(connection);
-        return canSendPack(protocolVersion, null, limits);
+    static boolean canSendProtocol(Integer protocol) {
+        return canSendPack(protocol, null, getConfiguredLimits());
     }
 
     /**

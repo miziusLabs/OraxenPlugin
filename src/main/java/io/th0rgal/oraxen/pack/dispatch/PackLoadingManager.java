@@ -2,6 +2,7 @@ package io.th0rgal.oraxen.pack.dispatch;
 
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
+import io.th0rgal.oraxen.utils.VersionUtil;
 import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -89,12 +90,12 @@ public class PackLoadingManager implements Listener {
         LoadingPlayer loadingPlayer = frozenPlayers.remove(player.getUniqueId());
         if (loadingPlayer == null) return;
         if (loadingPlayer.timeout != null) loadingPlayer.timeout.cancel();
-        loadingPlayer.restoreFlight();
+        if (VersionUtil.isFoliaServer()) SchedulerUtil.runOnOwningThread(player, loadingPlayer::restoreFlight);
+        else loadingPlayer.restoreFlight();
     }
 
     public void shutdown() {
-        frozenPlayers.values().forEach(LoadingPlayer::restoreFlight);
-        frozenPlayers.clear();
+        frozenPlayers.values().forEach(entry -> release(entry.player));
     }
 
     private static final class LoadingPlayer {

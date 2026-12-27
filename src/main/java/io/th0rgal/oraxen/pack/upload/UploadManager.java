@@ -10,6 +10,7 @@ import io.th0rgal.oraxen.pack.dispatch.PackSender;
 import io.th0rgal.oraxen.pack.generation.ResourcePack;
 import io.th0rgal.oraxen.pack.receive.PackReceiver;
 import io.th0rgal.oraxen.pack.upload.hosts.HostingProvider;
+import io.th0rgal.oraxen.pack.upload.hosts.UploadedPack;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
 import org.bukkit.Bukkit;
@@ -33,7 +34,7 @@ public class UploadManager {
     private final HostingProvider hostingProvider;
     private volatile PackSender packSender;
     private PackReceiver receiver;
-    private volatile boolean cancelled = false;
+    private final UploadQueue uploads = new UploadQueue();
 
     public UploadManager(final Plugin plugin) {
         this.plugin = plugin;
@@ -68,27 +69,20 @@ public class UploadManager {
         if (!enabled)
             return;
 
-        cancelled = false;
         registerReceiverIfNeeded();
 
         final long time = System.currentTimeMillis();
-        SchedulerUtil.runTaskAsync(() -> {
-            if (cancelled) return;
-
-            if (!new OraxenPackPreUploadEvent().callEvent() || cancelled) return;
-
-            if (!uploadPack(resourcePack, time)) return;
-
-            boolean contentChanged = updateTrackingState();
-            if (cancelled) return;
-
-            // Bukkit listener registration is not thread-safe, so swap and
-            // register the pack sender on the global region thread.
-            SchedulerUtil.runTask(() -> {
-                if (cancelled) return;
-                updatePackSenderInstance(updatePackSender);
-                distributePacksToPlayers(contentChanged);
-            });
+        uploads.submit(current -> {
+            if (!new OraxenPackPreUploadEvent().callEvent() || !current.getAsBoolean()) return null;
+            if (!uploadPack(resourcePack, time)) return null;
+            UploadedPack pack = new UploadedPack(hostingProvider);
+            return () -> {
+                new OraxenPackUploadEvent(pack).callEvent();
+                if (!current.getAsBoolean()) return;
+                if (packSender != null) packSender.unregister();
+                packSender = new BukkitPackSender(pack);
+                distributePacksToPlayers(updateTrackingState(pack));
+            };
         });
     }
 
@@ -106,9 +100,6 @@ public class UploadManager {
             return false;
         }
 
-        OraxenPackUploadEvent uploadEvent = new OraxenPackUploadEvent(hostingProvider);
-        SchedulerUtil.runTask(uploadEvent::callEvent);
-
         Message.PACK_UPLOADED.log(
                 AdventureUtils.tagResolver("url", hostingProvider.getPackURL()),
                 AdventureUtils.tagResolver("delay", String.valueOf(System.currentTimeMillis() - startTime)));
@@ -116,23 +107,14 @@ public class UploadManager {
     }
 
     /** Updates SHA1/URL tracking state and returns true if content changed. */
-    private boolean updateTrackingState() {
-        String currentSHA1 = hostingProvider.getOriginalSHA1();
-        String currentURL = hostingProvider.getPackURL();
+    private boolean updateTrackingState(UploadedPack pack) {
+        String currentSHA1 = pack.getOriginalSHA1();
+        String currentURL = pack.getPackURL();
         synchronized (trackingLock) {
             boolean changed = !Objects.equals(currentURL, url) || !Objects.equals(currentSHA1, previousSHA1);
             url = currentURL;
             previousSHA1 = currentSHA1;
             return changed;
-        }
-    }
-
-    private void updatePackSenderInstance(boolean updatePackSender) {
-        if (packSender == null) {
-            packSender = new BukkitPackSender(hostingProvider);
-        } else if (updatePackSender) {
-            packSender.unregister();
-            packSender = new BukkitPackSender(hostingProvider);
         }
     }
 
@@ -143,7 +125,7 @@ public class UploadManager {
             if (contentChanged) {
                 for (Player player : Bukkit.getOnlinePlayers())
                     SchedulerUtil.runForEntity(player, () -> {
-                        if (!cancelled) sender.sendPack(player);
+                        if (packSender == sender) sender.sendPack(player);
                     });
             }
         } else if (packSender != null) {
@@ -152,7 +134,7 @@ public class UploadManager {
     }
 
     public void unregister() {
-        cancelled = true;
+        uploads.cancel();
         if (hostingProvider instanceof io.th0rgal.oraxen.pack.upload.hosts.SelfHost selfHost) {
             selfHost.stopServer();
         }

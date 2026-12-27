@@ -123,9 +123,11 @@ public abstract class PackSender implements Listener {
      */
     public boolean sendPack(Object connection, Audience audience, @Nullable UUID playerId,
                             @Nullable ResourcePackCallback callback) {
-        if (!PackDispatchFilter.canSendPackForConnection(connection)) return false;
+        Integer via = PlayerVersionDetector.detect(playerId, null);
+        Integer protocol = via != null ? via : PackDispatchFilter.resolveProtocolVersion(connection);
+        if (!PackDispatchFilter.canSendProtocol(protocol)) return false;
         String target = playerId != null ? playerId.toString() : "pre-join connection";
-        SendablePack pack = selectPack(() -> PackDispatchFilter.resolveProtocolVersion(connection), target);
+        SendablePack pack = selectPack(() -> protocol, target);
         if (pack == null) return false;
 
         sendResourcePack(audience, playerId, pack.id(), createResourcePackRequest(pack, callback));
