@@ -2,12 +2,10 @@ package io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.evolution;
 
 import org.bukkit.configuration.ConfigurationSection;
 
-import java.util.Random;
-
 public class EvolvingFurniture {
 
     private final String currentStage;
-    private final int delay;
+    private final GrowthTiming timing;
     private final boolean isLightBoost;
     private int minimumLightLevel;
     private int lightBoostTick;
@@ -16,12 +14,10 @@ public class EvolvingFurniture {
     private final boolean isBoneMeal;
     private int boneMealChance;
     private final String nextStage;
-    private final int probability;
-    private final Random random = new Random();
 
     public EvolvingFurniture(String itemID, ConfigurationSection plantSection) {
         currentStage = itemID;
-        delay = plantSection.getInt("delay");
+        timing = GrowthTiming.read(plantSection, 0, itemID);
         if (plantSection.isConfigurationSection("light_boost")) {
             ConfigurationSection section = plantSection.getConfigurationSection("light_boost");
             isLightBoost = true;
@@ -44,11 +40,10 @@ public class EvolvingFurniture {
         } else isBoneMeal = false;
 
         nextStage = plantSection.getString("next_stage");
-        probability = (int) (1D / (double) plantSection.get("probability", 1));
     }
 
     public int getDelay() {
-        return delay;
+        return timing.delay();
     }
     public boolean isLightBoosted() {
         return isLightBoost;
@@ -83,6 +78,6 @@ public class EvolvingFurniture {
     }
 
     public boolean bernoulliTest() {
-        return random.nextInt(probability) == 0;
+        return timing.succeeds();
     }
 }
