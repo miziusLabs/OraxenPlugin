@@ -31,6 +31,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDropItemEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.hanging.HangingBreakEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -84,6 +85,8 @@ public class CustomPaintingListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPaintingBreak(HangingBreakEvent event) {
+        if (event instanceof HangingBreakByEntityEvent broken && broken.getRemover() instanceof Player player
+                && player.getGameMode() == GameMode.CREATIVE) return;
         if (!(event.getEntity() instanceof Painting painting)) return;
 
         ItemStack storedItem = getRestoredPaintingItem(painting);

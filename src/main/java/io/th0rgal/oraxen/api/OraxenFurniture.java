@@ -8,6 +8,7 @@ import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.BlockLocation;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.jukebox.JukeboxListener;
 import io.th0rgal.oraxen.utils.BlockHelpers;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
 import io.th0rgal.oraxen.utils.drops.Drop;
@@ -227,19 +228,18 @@ public class OraxenFurniture {
      */
     private static boolean removeFurniture(Entity baseEntity, FurnitureMechanic mechanic,
                                             @Nullable Player player, @Nullable Drop drop, boolean hasBarriers) {
+        if (baseEntity.isDead()) return false;
+        if (mechanic.isJukebox()) JukeboxListener.ejectAndStopDisc(baseEntity, null);
+        StorageMechanic storage = mechanic.getStorage();
+        boolean packed = storage != null && (storage.isStorage() || storage.isShulker())
+                && storage.dropFurnitureStorage(mechanic, baseEntity);
         if (player != null) {
-            ItemStack itemStack = player.getInventory().getItemInMainHand();
-            if (player.getGameMode() != GameMode.CREATIVE)
-                (drop != null ? drop : mechanic.getDrop()).furnitureSpawns(baseEntity, itemStack);
-            StorageMechanic storage = mechanic.getStorage();
-            if (storage != null && (storage.isStorage() || storage.isShulker()))
-                storage.dropStorageContent(mechanic, baseEntity);
+            if (!packed && player.getGameMode() != GameMode.CREATIVE)
+                (drop != null ? drop : mechanic.getDrop()).furnitureSpawns(baseEntity, player.getInventory().getItemInMainHand());
             baseEntity.getWorld().sendGameEvent(player, GameEvent.BLOCK_DESTROY, baseEntity.getLocation().toVector());
         }
 
-        if (hasBarriers)
-            mechanic.removeSolid(baseEntity, baseEntity.getLocation(), FurnitureMechanic.getFurnitureYaw(baseEntity));
-        else mechanic.removeNonSolidFurniture(baseEntity);
+        mechanic.removeEntities(baseEntity, hasBarriers);
         if (player != null) mechanic.runBreakEvents(player);
         return true;
     }
@@ -455,7 +455,7 @@ public class OraxenFurniture {
                 }
             }
 
-            if (!OraxenFurniture.remove(entity, null)) return;
+            mechanic.removeEntities(entity, mechanic.hasBarriers(entity));
             Entity newEntity = mechanic.place(entity.getLocation(), newItem, FurnitureMechanic.getFurnitureYaw(entity), oldFacing, true);
             if (newEntity == null) return;
 

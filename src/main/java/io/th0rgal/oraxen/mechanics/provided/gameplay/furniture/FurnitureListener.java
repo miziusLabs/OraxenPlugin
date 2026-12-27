@@ -231,7 +231,7 @@ public class FurnitureListener implements Listener {
         final OraxenFurniturePlaceEvent furniturePlaceEvent = new OraxenFurniturePlaceEvent(mechanic, block, baseEntity,
                 player, item, hand);
         if (!furniturePlaceEvent.callEvent()) {
-            OraxenFurniture.remove(baseEntity, null);
+            mechanic.removeEntities(baseEntity, mechanic.hasBarriers(baseEntity));
             block.setBlockData(currentBlockData);
             return;
         }

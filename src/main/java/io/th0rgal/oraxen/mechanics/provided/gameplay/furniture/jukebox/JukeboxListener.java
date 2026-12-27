@@ -2,7 +2,6 @@ package io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.jukebox;
 
 import io.th0rgal.oraxen.api.OraxenFurniture;
 import io.th0rgal.oraxen.api.OraxenItems;
-import io.th0rgal.oraxen.api.events.furniture.OraxenFurnitureBreakEvent;
 import io.th0rgal.oraxen.api.events.furniture.OraxenFurnitureInteractEvent;
 import io.th0rgal.oraxen.configs.Message;
 import io.th0rgal.oraxen.items.ItemBuilder;
@@ -74,12 +73,6 @@ public class JukeboxListener implements Listener {
         event.setCancelled(true);
     }
 
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
-    public void onJukeboxBreak(OraxenFurnitureBreakEvent event) {
-        if (!FurnitureFactory.isEnabled()) return;
-        ejectAndStopDisc(event.getBaseEntity(), null);
-    }
-
     private boolean insertAndPlayDisc(Entity baseEntity, ItemStack disc, @Nullable Player player) {
         PersistentDataContainer pdc = baseEntity.getPersistentDataContainer();
         FurnitureMechanic furnitureMechanic = OraxenFurniture.getFurnitureMechanic(baseEntity);
@@ -114,7 +107,7 @@ public class JukeboxListener implements Listener {
      * Supports both the new Pack.models system and legacy active_stage.
      */
     @SuppressWarnings("deprecation")
-    private void applyActiveModel(Entity baseEntity, FurnitureMechanic furnitureMechanic, JukeboxBlock jukebox, boolean active) {
+    private static void applyActiveModel(Entity baseEntity, FurnitureMechanic furnitureMechanic, JukeboxBlock jukebox, boolean active) {
         String itemId = furnitureMechanic.getItemID();
         ItemBuilder itemBuilder = OraxenItems.getItemById(itemId);
         if (itemBuilder == null) return;
@@ -140,8 +133,7 @@ public class JukeboxListener implements Listener {
     }
 
     @SuppressWarnings("deprecation")
-    private boolean ejectAndStopDisc(Entity baseEntity, @Nullable Player player) {
-        PersistentDataContainer pdc = baseEntity.getPersistentDataContainer();
+    public static boolean ejectAndStopDisc(Entity baseEntity, @Nullable Player player) {
         FurnitureMechanic furnitureMechanic = OraxenFurniture.getFurnitureMechanic(baseEntity);
 
         if (furnitureMechanic == null || !furnitureMechanic.isJukebox())
