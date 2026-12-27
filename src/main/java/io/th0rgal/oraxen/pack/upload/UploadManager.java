@@ -32,7 +32,7 @@ public class UploadManager {
     private final boolean enabled;
     private final Map<String, Object> uploadSettings;
     private final HostingProvider hostingProvider;
-    private volatile PackSender packSender;
+    private volatile BukkitPackSender packSender;
     private PackReceiver receiver;
     private final UploadQueue uploads = new UploadQueue();
 
@@ -59,6 +59,11 @@ public class UploadManager {
 
     public HostingProvider getHostingProvider() {
         return hostingProvider;
+    }
+
+    public HostingProvider getPublishedPack() {
+        BukkitPackSender sender = packSender;
+        return sender == null ? null : sender.getPack();
     }
 
     public PackSender getSender() {

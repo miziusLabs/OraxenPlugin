@@ -14,7 +14,6 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.event.world.EntitiesUnloadEvent;
 import org.bukkit.persistence.PersistentDataType;
@@ -49,11 +48,11 @@ public class FurnitureUpdater implements Listener {
                 , OraxenPlugin.get());
 
         if (Settings.UPDATE_FURNITURE.toBool() && Settings.EXPERIMENTAL_FIX_BROKEN_FURNITURE.toBool()) {
-            Bukkit.getPluginManager().registerEvent(ChunkLoadEvent.class, this, EventPriority.NORMAL, ((listener, event) -> {
+            Bukkit.getPluginManager().registerEvent(EntitiesLoadEvent.class, this, EventPriority.NORMAL, ((listener, event) -> {
                 if (!FurnitureFactory.isEnabled()) return;
-                var chunk = ((ChunkLoadEvent) event).getChunk();
+                var chunk = ((EntitiesLoadEvent) event).getChunk();
                 SchedulerUtil.runAtLocationLater(chunk.getBlock(0, 0, 0).getLocation(), 1L, () -> {
-                    if (!chunk.isLoaded() || !FurnitureFactory.isEnabled()) return;
+                    if (!chunk.isLoaded() || !chunk.isEntitiesLoaded() || !FurnitureFactory.isEnabled()) return;
                     for (Block block : BlockHelpers.getBlocksWithCustomData(OraxenPlugin.get(), chunk)) {
                         FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(block);
                         if (mechanic != null) repair(block, mechanic);
@@ -69,7 +68,9 @@ public class FurnitureUpdater implements Listener {
         BlockLocation root = BlockLocation.parseOrNull(data.get(ROOT_KEY, DataType.STRING));
         if (root == null) return;
         Location origin = root.toLocation(block.getWorld());
-        if (!origin.isChunkLoaded() || !Bukkit.isOwnedByCurrentRegion(origin) || mechanic.getBaseEntity(block) != null) return;
+        if (!origin.isChunkLoaded() || !Bukkit.isOwnedByCurrentRegion(origin)) return;
+        // A barrier can belong to furniture rooted in a different chunk.
+        if (!origin.getChunk().isEntitiesLoaded() || mechanic.getBaseEntity(block) != null) return;
 
         float yaw = data.getOrDefault(ORIENTATION_KEY, PersistentDataType.FLOAT, 0f);
         var barriers = mechanic.getLocations(yaw, origin, mechanic.getBarriers());
