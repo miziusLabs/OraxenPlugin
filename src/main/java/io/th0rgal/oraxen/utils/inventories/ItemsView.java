@@ -8,14 +8,18 @@ import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemBuilder;
 import io.th0rgal.oraxen.items.ItemUpdater;
+import io.th0rgal.oraxen.nms.NMSHandlers;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.ItemUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
+import net.kyori.adventure.text.Component;
 import org.apache.commons.io.FilenameUtils;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BundleMeta;
 
 import java.io.File;
 import java.util.*;
@@ -89,6 +93,7 @@ public class ItemsView {
                 .setDisplayName("Exit").build();
         mainGui.setItem(rows, 5, new GuiItem(exitIcon, event -> event.getWhoClicked().closeInventory()));
 
+        addScrollControl(mainGui);
         return mainGui;
     }
 
@@ -124,7 +129,23 @@ public class ItemsView {
 
         gui.setItem(rows, 5, new GuiItem(exitIcon, event -> mainGui.open(event.getWhoClicked())));
 
+        addScrollControl(gui);
         return gui;
+    }
+
+    private void addScrollControl(PaginatedGui gui) {
+        if (gui.getPagesNum() <= 1 || !NMSHandlers.getHandler().supportsNativePacketHandling()) return;
+
+        // Vanilla only sends wheel input over a non-empty bundle. Three entries distinguish
+        // both directions even when the selection wraps around.
+        ItemStack book = new ItemStack(Material.BUNDLE);
+        book.editMeta(BundleMeta.class, meta -> {
+            meta.setItems(List.of(new ItemStack(Material.PAPER), new ItemStack(Material.BOOK), new ItemStack(Material.MAP)));
+            meta.setItemModel(NamespacedKey.minecraft("book"));
+            meta.addItemFlags(ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+            meta.itemName(Component.text("Scroll up or down to change pages"));
+        });
+        OraxenPlugin.get().getInvManager().registerScrollControl(gui, capacity + 5, book);
     }
 
     private record GuiItemSlot(ItemStack itemStack, Integer slot) {

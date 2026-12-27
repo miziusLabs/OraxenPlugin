@@ -17,6 +17,7 @@ import net.minecraft.network.chat.numbers.BlankFormat;
 import net.minecraft.network.chat.numbers.NumberFormat;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ServerboundSelectBundleItemPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
@@ -98,6 +99,12 @@ final class PacketHandler {
 
             @Override
             public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+                if (msg instanceof ServerboundSelectBundleItemPacket selection) {
+                    ServerPlayer player = receiver(ctx);
+                    var inventories = OraxenPlugin.get().getInvManager();
+                    if (player != null && inventories != null && inventories.handleScroll(
+                            player.getBukkitEntity(), selection.slotId(), selection.selectedItemIndex())) return;
+                }
                 if (!furnitureBeds.isEmpty()) furnitureBeds.onIncoming(msg, receiver(ctx));
                 super.channelRead(ctx, msg);
             }
