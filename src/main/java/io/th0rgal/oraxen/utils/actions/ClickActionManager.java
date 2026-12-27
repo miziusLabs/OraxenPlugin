@@ -10,7 +10,6 @@ import me.gabytm.util.actions.actions.Action;
 import me.gabytm.util.actions.actions.Context;
 import me.gabytm.util.actions.placeholders.PlaceholderProvider;
 import me.gabytm.util.actions.spigot.actions.SpigotActionManager;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -104,7 +103,7 @@ public class ClickActionManager extends SpigotActionManager {
 
         @Override
         public @NotNull String replace(@NotNull Player player, @NotNull String input) {
-            return StringUtils.replace(input, "<player>", player.getName());
+            return input.replace("<player>", player.getName());
         }
 
     }

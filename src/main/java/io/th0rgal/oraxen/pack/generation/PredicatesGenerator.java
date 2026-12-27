@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.pack.generation;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -10,7 +11,6 @@ import io.th0rgal.oraxen.items.OraxenMeta;
 import io.th0rgal.oraxen.utils.ItemUtils;
 import io.th0rgal.oraxen.utils.Utils;
 import org.apache.commons.io.FilenameUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.inventory.ItemStack;
@@ -372,7 +372,7 @@ public class PredicatesGenerator {
         if (material == Material.CALIBRATED_SCULK_SENSOR)
             return "block/calibrated_sculk_sensor_inactive";
         if (materialName.contains("infested"))
-            return "block/" + StringUtils.substringAfter(materialName, "infested_");
+            return "block/" + TextParts.after(materialName, "infested_");
 
         if (ItemUtils.isSkull(material))
             return "item/template_skull";
@@ -383,7 +383,7 @@ public class PredicatesGenerator {
         if (material.name().contains("GLASS_PANE"))
             return "item/generated";
         if (materialName.startsWith("waxed") && materialName.contains("copper"))
-            return "block/" + StringUtils.substringAfter(materialName, "waxed_");
+            return "block/" + TextParts.after(materialName, "waxed_");
         if (Tag.BEDS.isTagged(material))
             return "item/template_bed";
         if (Tag.TRAPDOORS.isTagged(material))

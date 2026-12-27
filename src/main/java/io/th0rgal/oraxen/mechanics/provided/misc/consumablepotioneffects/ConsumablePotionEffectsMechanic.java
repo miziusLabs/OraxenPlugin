@@ -1,10 +1,10 @@
 package io.th0rgal.oraxen.mechanics.provided.misc.consumablepotioneffects;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import io.th0rgal.oraxen.mechanics.Mechanic;
 import io.th0rgal.oraxen.mechanics.MechanicFactory;
 import io.th0rgal.oraxen.utils.PotionUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
@@ -30,7 +30,7 @@ public class ConsumablePotionEffectsMechanic extends Mechanic {
         String type = section.getName().toLowerCase(Locale.ROOT);
         PotionEffectType effectType = PotionUtils.getEffectType(type);
         if (effectType == null) {
-            Logs.logError("The potion effect <blue>" + section.getName() + "</blue> in <blue>" + StringUtils.substringBefore(section.getCurrentPath(), ".") + "</blue> is invalid.");
+            Logs.logError("The potion effect <blue>" + section.getName() + "</blue> in <blue>" + TextParts.before(section.getCurrentPath(), ".") + "</blue> is invalid.");
             return;
         }
         int amplifier = section.getInt("amplifier", 0);

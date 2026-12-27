@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.commands;
 
+import com.google.common.collect.ObjectArrays;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.commands.arguments.ArgumentSuggestions;
 import io.th0rgal.oraxen.commands.arguments.DoubleArgument;
@@ -12,7 +13,6 @@ import io.th0rgal.oraxen.recipes.CustomRecipe;
 import io.th0rgal.oraxen.recipes.builders.*;
 import io.th0rgal.oraxen.recipes.listeners.RecipesEventsManager;
 import io.th0rgal.oraxen.utils.AdventureUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.bukkit.entity.Player;
 
 import java.util.List;
@@ -32,7 +32,7 @@ public class RecipesCommand {
         return new OraxenCommand("show")
                 .withPermission("oraxen.command.recipes.show")
                 .withArguments(new TextArgument("type").replaceSuggestions(ArgumentSuggestions.strings(info ->
-                        ArrayUtils.addAll(new String[]{"all"},
+                        ObjectArrays.concat("all",
                                 RecipesEventsManager.get().getPermittedRecipesName(info.sender()))))
                 )
                 .executes((sender, args) -> {

@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.commands;
 
+import com.google.common.collect.ObjectArrays;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.commands.arguments.ArgumentSuggestions;
 import io.th0rgal.oraxen.commands.arguments.TextArgument;
@@ -8,7 +9,6 @@ import io.th0rgal.oraxen.configs.MessageStyle;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.durability.DurabilityMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.durability.DurabilityMechanicFactory;
 import io.th0rgal.oraxen.utils.AdventureUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -45,8 +45,8 @@ public class RepairCommand {
                                 "The repair type <type> is unknown. Use <accent>hand</accent> or <accent>all</accent>.",
                                 MessageStyle.value("type", type)));
                     } else if (player.hasPermission("oraxen.command.repair.all")) {
-                        ItemStack[] items = ArrayUtils.addAll(player.getInventory().getStorageContents(),
-                                player.getInventory().getArmorContents());
+                        ItemStack[] items = ObjectArrays.concat(player.getInventory().getStorageContents(),
+                                player.getInventory().getArmorContents(), ItemStack.class);
                         int repaired = 0;
                         for (ItemStack item : items) {
                             if (item == null || item.getType() == Material.AIR)

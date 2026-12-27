@@ -15,7 +15,6 @@ import io.th0rgal.oraxen.utils.breaker.HardnessModifier;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
 import org.jetbrains.annotations.Nullable;
-import org.apache.commons.lang3.Range;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -365,11 +364,7 @@ public class ShapedBlockMechanicListener implements Listener {
         if (!BlockHelpers.isReplaceable(targetBlock.getType())) return false;
         if (!mechanic.canPlaceOn(face, clickedBlock)) return false;
 
-        Range<Integer> worldHeightRange = Range.of(
-            targetBlock.getWorld().getMinHeight(),
-            targetBlock.getWorld().getMaxHeight() - 1
-        );
-        if (!worldHeightRange.contains(targetBlock.getY())) return false;
+        if (!BlockHelpers.isInBuildHeight(targetBlock)) return false;
 
         if (BlockHelpers.isStandingInside(player, targetBlock)) return false;
         if (!AntiGriefLib.canBuild(player, targetBlock.getLocation())) return false;

@@ -15,7 +15,6 @@ import io.th0rgal.oraxen.nms.NMSHandlers;
 import io.th0rgal.oraxen.utils.PaperConfigUpdater;
 import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.Range;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -159,7 +158,7 @@ public class StringBlockMechanicFactory extends MechanicFactory {
     public Mechanic parse(ConfigurationSection itemMechanicConfiguration) {
         enable();
         StringBlockMechanic mechanic = new StringBlockMechanic(this, itemMechanicConfiguration);
-        if (!Range.between(1, 127).contains(mechanic.getCustomVariation())) {
+        if (mechanic.getCustomVariation() < 1 || mechanic.getCustomVariation() > 127) {
             Logs.logError("The custom_variation of <blue>" + mechanic.getItemID() + "</blue> is <blue>" + mechanic.getCustomVariation() + "</blue>, but must be between 1 and 127.");
             Logs.logWarning("The item has failed to build for now to prevent bugs and issues.");
             return null;
@@ -173,7 +172,7 @@ public class StringBlockMechanicFactory extends MechanicFactory {
         // Register stackable variations: each stack level gets its own blockstate entry
         // but maps back to the parent mechanic for unified drop/interaction handling
         for (StringBlockMechanic.StackVariation sv : mechanic.getStackVariations()) {
-            if (!Range.between(1, 127).contains(sv.customVariation())) {
+            if (sv.customVariation() < 1 || sv.customVariation() > 127) {
                 Logs.logError("Stackable custom_variation <blue>" + sv.customVariation() + "</blue> of <blue>" + mechanic.getItemID() + "</blue> must be between 1 and 127.");
                 continue;
             }
