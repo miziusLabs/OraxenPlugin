@@ -295,6 +295,7 @@ public class StudioSyncService {
 
     /** Studio may be briefly unreachable (deploys, outages): retry with backoff up to 10 minutes apart. */
     private void retryConnect(int gen, int attempt, String reason) {
+        if (!plugin.isEnabled() || gen != generation.get()) return;
         long delaySeconds = Math.min(600, 15L << Math.min(attempt, 6));
         Logs.logWarning("Could not reach Oraxen Studio because <blue>" + reason + "</blue>. Retrying in <blue>" + delaySeconds + "</blue>s.");
         SchedulerUtil.runTaskLaterAsync(plugin, delaySeconds * 20L, () -> connectWorkspaceSocket(gen, attempt + 1));
@@ -302,7 +303,7 @@ public class StudioSyncService {
 
     /** Coalesces bursts of realtime hints into one authenticated state check. */
     private void scheduleCheck() {
-        if (!checkScheduled.compareAndSet(false, true)) return;
+        if (!plugin.isEnabled() || !checkScheduled.compareAndSet(false, true)) return;
         SchedulerUtil.runTaskLaterAsync(plugin, 20L, () -> {
             checkScheduled.set(false);
             checkForChanges();
@@ -610,17 +611,7 @@ public class StudioSyncService {
                                          Map<String, FileEntry> pulled) {
         SchedulerUtil.runTask(plugin, () -> {
             try {
-                plugin.reloadConfigs();
-                ReloadCommand.reloadRecipes(Bukkit.getConsoleSender());
-                ReloadCommand.reloadHud(Bukkit.getConsoleSender());
-                ReloadCommand.reloadPaintings(Bukkit.getConsoleSender());
-                ReloadCommand.reloadDiscs(Bukkit.getConsoleSender());
-                ReloadCommand.reloadItems(Bukkit.getConsoleSender());
-                ReloadCommand.reloadPack(Bukkit.getConsoleSender());
-                for (Player player : Bukkit.getOnlinePlayers()) {
-                    SchedulerUtil.runForEntity(player,
-                            () -> plugin.getFontManager().sendGlyphTabCompletion(player));
-                }
+                if (!ReloadCommand.reload(Bukkit.getConsoleSender(), "all")) return;
                 sendMessage(sender,
                         "<prefix><success><accent>" + changedCount
                                 + "</accent> changed file(s) were synced from Oraxen Studio at revision <accent>#"

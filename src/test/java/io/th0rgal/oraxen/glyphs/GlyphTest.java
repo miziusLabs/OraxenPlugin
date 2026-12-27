@@ -20,6 +20,13 @@ import io.th0rgal.oraxen.utils.logs.Logs;
 
 class GlyphTest {
 
+    @Test
+    void extremeShiftValuesStayWithinTheFontRange() {
+        ShiftProvider shifts = new ShiftProvider();
+        assertEquals(shifts.getMaxShift(), shifts.getShiftString(Integer.MAX_VALUE).chars().map(shifts::getAdvance).sum());
+        assertEquals(-shifts.getMaxShift(), shifts.getShiftString(Integer.MIN_VALUE).chars().map(shifts::getAdvance).sum());
+    }
+
     @AfterEach
     void resetAnimatedGlyphCodepoints() {
         AnimatedGlyph.resetCodepointCounter();

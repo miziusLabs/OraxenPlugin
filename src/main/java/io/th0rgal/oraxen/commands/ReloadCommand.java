@@ -109,11 +109,11 @@ public class ReloadCommand {
             OraxenPlugin.get().reloadConfigs();
             return true;
         } catch (UncheckedIOException exception) {
-            Logs.logError("Could not load settings.yml. Keeping the previous configuration.");
+            Logs.logError(exception.getMessage() + ". Keeping the previous configuration.");
             Logs.debug(exception.getCause());
             if (sender instanceof Player)
                 AdventureUtils.sendMessage(sender, AdventureUtils.MINI_MESSAGE.deserialize(
-                        "<prefix><red>Reload failed. Check settings.yml and try again."));
+                        "<prefix><red>Reload failed. Check the server log and try again."));
             return false;
         }
     }
@@ -164,7 +164,7 @@ public class ReloadCommand {
                 });
     }
 
-    private static void reload(CommandSender sender, String type) {
+    public static boolean reload(CommandSender sender, String type) {
         switch (type.toUpperCase()) {
             case "HUD" -> reloadHud(sender);
             case "ITEMS" -> reloadItems(sender);
@@ -176,7 +176,7 @@ public class ReloadCommand {
             case "DISCS" -> reloadDiscs(sender);
             default -> {
                 // Read once before tearing down mechanics so a failed reload leaves them running.
-                if (!loadConfigs(sender)) return;
+                if (!loadConfigs(sender)) return false;
                 sendReloadMessage(sender, MESSAGES_RELOAD);
                 reloadCustomPaintings(sender);
                 reloadCustomJukeboxSongs(sender);
@@ -196,6 +196,7 @@ public class ReloadCommand {
         for (Player player : Bukkit.getOnlinePlayers()) {
             SchedulerUtil.runForEntity(player, () -> OraxenPlugin.get().getFontManager().sendGlyphTabCompletion(player));
         }
+        return true;
     }
 
 }
