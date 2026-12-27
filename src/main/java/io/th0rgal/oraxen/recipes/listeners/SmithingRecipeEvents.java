@@ -91,14 +91,15 @@ public class SmithingRecipeEvents implements Listener {
     public void onSmithItem(SmithItemEvent event) {
         RecipesEventsManager recipes = RecipesEventsManager.get();
         SmithingInventory inventory = event.getInventory();
-        Recipe selected = inventory.getRecipe();
+        Recipe original = inventory.getRecipe();
+        Recipe selected = original;
         if (selected instanceof SmithingTransformRecipe smithing)
             selected = recipes.resolveSmithing(smithing, inventory.getInputTemplate(),
                     inventory.getInputEquipment(), inventory.getInputMineral());
         if (!(selected instanceof Keyed keyed)) return;
         if (recipes.isConfiguredSmithingRecipe(keyed.getKey())
                 && (!recipes.hasSmithingPermission(event.getWhoClicked(), keyed.getKey())
-                || recipes.hasSmithingTransform(keyed.getKey()) && event.isShiftClick()
+                || event.isShiftClick() && (selected != original || recipes.hasSmithingTransform(keyed.getKey()))
                 || !recipes.matchesSmithing(keyed.getKey(), event.getInventory().getInputTemplate(),
                 event.getInventory().getInputEquipment(), event.getInventory().getInputMineral())
                 || selected instanceof SmithingTransformRecipe smithing

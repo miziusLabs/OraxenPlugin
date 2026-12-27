@@ -96,8 +96,13 @@ public class AdventureUtils {
      * a later MiniMessage deserialization instead of degrading into literal section-sign codes.
      */
     public static String parseSafePlayerInput(String message) {
+        return parseSafePlayerInput(message, null);
+    }
+
+    public static String parseSafePlayerInput(String message, Player player) {
+        MiniMessage parser = player == null ? SAFE_PLAYER_INPUT_MINI_MESSAGE : safePlayerInputMiniMessage(player);
         String miniMessage = removeBackslashes(MINI_MESSAGE.serialize(LEGACY_SERIALIZER.deserialize(message)));
-        return MINI_MESSAGE.serialize(SAFE_PLAYER_INPUT_MINI_MESSAGE.deserialize(miniMessage));
+        return MINI_MESSAGE.serialize(parser.deserialize(miniMessage));
     }
 
     public static final GsonComponentSerializer GSON_SERIALIZER = GsonComponentSerializer.gson();

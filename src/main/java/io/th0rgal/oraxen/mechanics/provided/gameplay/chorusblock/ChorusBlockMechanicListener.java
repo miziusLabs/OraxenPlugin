@@ -598,14 +598,13 @@ public class ChorusBlockMechanicListener implements Listener {
             return false;
         }
 
-        OraxenBlocks.place(mechanic.getItemID(), target.getLocation());
-
         OraxenChorusBlockPlaceEvent oraxenPlaceEvent = new OraxenChorusBlockPlaceEvent(mechanic, target, player,
                 item, hand);
         if (!oraxenPlaceEvent.callEvent()) {
             target.setBlockData(oldData);
             return false;
         }
+        OraxenBlocks.place(mechanic.getItemID(), target.getLocation());
 
         // Handle falling blocks
         if (mechanic.isFalling()) {

@@ -96,6 +96,11 @@ public final class MultipartBody implements AutoCloseable {
         return this;
     }
 
+    /** File bytes that the request will send, even if generation replaces the original ZIP. */
+    public File fileSnapshot() {
+        return snapshots.getLast().toFile();
+    }
+
     @Override
     public void close() {
         for (Path snapshot : snapshots) {

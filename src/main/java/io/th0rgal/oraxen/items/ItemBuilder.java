@@ -57,6 +57,7 @@ public class ItemBuilder {
     public static final NamespacedKey ORIGINAL_NAME_KEY = new NamespacedKey(OraxenPlugin.get(), "original_name");
 
     private final ItemStack itemStack;
+    private final Set<NamespacedKey> configuredTags = new HashSet<>();
     private final Map<PersistentDataSpace, Object> persistentDataMap = new HashMap<>();
     private final PersistentDataContainer persistentDataContainer;
     private final Map<Enchantment, Integer> enchantments;
@@ -755,7 +756,12 @@ public class ItemBuilder {
         return !persistentDataContainer.isEmpty();
     }
 
+    Set<NamespacedKey> configuredTags() {
+        return configuredTags;
+    }
+
     public <T, Z> void addCustomTag(NamespacedKey key, PersistentDataType<T, Z> type, Z value) {
+        configuredTags.add(key);
         persistentDataMap.put(new PersistentDataSpace(key, type), value);
     }
 
@@ -905,6 +911,7 @@ public class ItemBuilder {
             clonedBuilder.itemFlags.addAll(itemFlags);
         }
         clonedBuilder.enchantments.putAll(enchantments);
+        clonedBuilder.configuredTags.addAll(configuredTags);
         clonedBuilder.persistentDataMap.putAll(persistentDataMap);
         clonedBuilder.genericComponents.putAll(genericComponents);
         clonedBuilder.unsetComponents.addAll(unsetComponents);

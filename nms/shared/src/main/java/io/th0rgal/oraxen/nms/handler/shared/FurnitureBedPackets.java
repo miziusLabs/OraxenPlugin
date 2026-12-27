@@ -279,6 +279,10 @@ final class FurnitureBedPackets {
         }
     }
 
+    private static UUID worldId(Entity entity) {
+        return entity.level().getWorld().getUID();
+    }
+
     private static void runOnViewerThread(Player viewer, UUID worldId, Runnable action) {
         Runnable guarded = () -> {
             if (!viewer.isOnline() || !viewer.getWorld().getUID().equals(worldId)) return;
@@ -366,7 +370,7 @@ final class FurnitureBedPackets {
     private Bed viewedBed(int entityId, ServerPlayer receiver) {
         Bed bed = beds.get(entityId);
         return bed == null || bed.sleeper() == receiver
-                || !bed.worldId().equals(receiver.level().getWorld().getUID()) ? null : bed;
+                || !bed.worldId().equals(worldId(receiver)) ? null : bed;
     }
 
     private static PositionMoveRotation position(Bed bed) {
@@ -404,7 +408,7 @@ final class FurnitureBedPackets {
     private Object transformBlockUpdate(ClientboundBlockUpdatePacket update, ServerPlayer receiver) {
         BlockPos pos = update.getPos();
         BlockState state = update.getBlockState();
-        UUID worldId = receiver.level().getWorld().getUID();
+        UUID worldId = worldId(receiver);
         Bed selfBed = beds.get(receiver.getId());
         if (selfBed != null && selfBed.worldId().equals(worldId) && update != selfBed.initialHeadAir()) {
             BlockState adjusted = selfBed.clientState(pos, state, true);
@@ -422,7 +426,7 @@ final class FurnitureBedPackets {
     // Chunk sends can arrive after entity spawn and overwrite the fake bed block with real chunk data.
     private Object transformChunk(ClientboundLevelChunkWithLightPacket chunk, ServerPlayer receiver) {
         List<Packet<? super ClientGamePacketListener>> packets = null;
-        UUID worldId = receiver.level().getWorld().getUID();
+        UUID worldId = worldId(receiver);
         UUID receiverId = receiver.getUUID();
         int chunkX = chunk.getX();
         int chunkZ = chunk.getZ();

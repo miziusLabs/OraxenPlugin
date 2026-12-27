@@ -109,17 +109,13 @@ public class ShiftProvider {
 
         StringBuilder result = new StringBuilder();
         boolean negative = pixels < 0;
-        int remaining = Math.abs(pixels);
+        int remaining = Math.abs(Math.clamp(pixels, -getMaxShift(), getMaxShift()));
         int[] shiftCodepoints = negative ? negativeShiftCodepoints : positiveShiftCodepoints;
 
         // Decompose into powers of 2 from largest to smallest
-        for (int power = MAX_POWER; power >= 0 && remaining > 0; power--) {
+        for (int power = MAX_POWER; power >= 0; power--) {
             int value = 1 << power;
-            while (remaining >= value) {
-                // Use Character.toString(int) to properly handle supplementary codepoints
-                result.append(Character.toString(shiftCodepoints[power]));
-                remaining -= value;
-            }
+            if ((remaining & value) != 0) result.appendCodePoint(shiftCodepoints[power]);
         }
 
         return result.toString();

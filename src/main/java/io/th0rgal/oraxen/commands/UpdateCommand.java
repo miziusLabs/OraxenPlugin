@@ -1,6 +1,5 @@
 package io.th0rgal.oraxen.commands;
 
-import com.jeff_media.morepersistentdatatypes.DataType;
 import io.th0rgal.oraxen.commands.arguments.EntitySelectorArgument;
 import io.th0rgal.oraxen.commands.arguments.IntegerArgument;
 import io.th0rgal.oraxen.OraxenPlugin;
@@ -8,7 +7,7 @@ import io.th0rgal.oraxen.api.OraxenFurniture;
 import io.th0rgal.oraxen.configs.Message;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemUpdater;
-import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.BlockLocation;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureUpdater;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.BlockHelpers;
@@ -16,20 +15,15 @@ import io.th0rgal.oraxen.utils.SchedulerUtil;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.persistence.PersistentDataType;
 
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 
-import static io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic.ORIENTATION_KEY;
-import static io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic.ROOT_KEY;
 
 public class UpdateCommand {
 
@@ -114,24 +108,7 @@ public class UpdateCommand {
             Set<Block> blocks = new HashSet<>(BlockHelpers.getBlocksWithCustomData(OraxenPlugin.get(), chunk));
             for (Block block : blocks.stream().filter(b -> b.getLocation().distance(playerLoc) <= radius).toList()) {
                 FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(block);
-                if (mechanic == null) continue;
-                Entity baseEntity = mechanic.getBaseEntity(block);
-                // Return if there is a baseEntity
-                if (baseEntity != null) continue;
-
-                Location rootLoc = new BlockLocation(BlockHelpers.getPDC(block).getOrDefault(ROOT_KEY, DataType.STRING, "")).toLocation(block.getWorld());
-                float yaw = BlockHelpers.getPDC(block).getOrDefault(ORIENTATION_KEY, PersistentDataType.FLOAT, 0f);
-                if (rootLoc == null) continue;
-
-                // Stored root data may point anywhere (it exists precisely to repair
-                // broken data); repair on the region thread that owns the root.
-                SchedulerUtil.runAtLocation(rootLoc, () -> {
-                    mechanic.getLocations(yaw, rootLoc, mechanic.getBarriers()).forEach(loc -> {
-                        loc.getBlock().setType(Material.AIR);
-                        BlockHelpers.removePDC(loc.getBlock());
-                    });
-                    mechanic.place(rootLoc, yaw, BlockFace.UP);
-                });
+                if (mechanic != null) FurnitureUpdater.repair(block, mechanic);
             }
         });
     }

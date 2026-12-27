@@ -12,15 +12,11 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.entity.Entity;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.event.world.EntitiesUnloadEvent;
 import org.bukkit.persistence.PersistentDataType;
-
-import java.util.UUID;
 
 import static io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic.ORIENTATION_KEY;
 import static io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic.ROOT_KEY;
@@ -47,41 +43,50 @@ public class FurnitureUpdater implements Listener {
                     if (!FurnitureFactory.isEnabled()) return;
                     ((EntitiesUnloadEvent) event).getEntities().stream()
                             .filter(OraxenFurniture::isBaseEntity)
-                            .forEach(entity -> {
-                                UUID uuid = entity.getUniqueId();
-                                int entityId = entity.getEntityId();
-                                SchedulerUtil.runTask(() -> FurnitureTextRegistry.unregister(uuid, entityId));
-                            });
+                            .forEach(entity -> FurnitureTextRegistry.unregister(entity.getUniqueId(), entity.getEntityId()));
                 }
                 , OraxenPlugin.get());
 
         if (Settings.UPDATE_FURNITURE.toBool() && Settings.EXPERIMENTAL_FIX_BROKEN_FURNITURE.toBool()) {
-            Bukkit.getPluginManager().registerEvent(ChunkLoadEvent.class, this, EventPriority.NORMAL, ((listener, event) -> {
+            Bukkit.getPluginManager().registerEvent(EntitiesLoadEvent.class, this, EventPriority.NORMAL, ((listener, event) -> {
                 if (!FurnitureFactory.isEnabled()) return;
-                for (Block block : BlockHelpers.getBlocksWithCustomData(OraxenPlugin.get(), ((ChunkLoadEvent) event).getChunk())) {
-                    FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(block);
-                    if (mechanic == null) {
-                        if (OraxenFurniture.hasFurnitureBlockMarker(block)) OraxenFurniture.remove(block.getLocation(), null);
-                        continue;
+                var chunk = ((EntitiesLoadEvent) event).getChunk();
+                SchedulerUtil.runAtLocationLater(chunk.getBlock(0, 0, 0).getLocation(), 1L, () -> {
+                    if (!chunk.isLoaded() || !chunk.isEntitiesLoaded() || !FurnitureFactory.isEnabled()) return;
+                    for (Block block : BlockHelpers.getBlocksWithCustomData(OraxenPlugin.get(), chunk)) {
+                        FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(block);
+                        if (mechanic != null) repair(block, mechanic);
+                        else if (OraxenFurniture.hasFurnitureBlockMarker(block)) OraxenFurniture.remove(block.getLocation(), null);
                     }
-                    Entity baseEntity = mechanic.getBaseEntity(block);
-                    // Skip if there is a baseEntity
-                    if (baseEntity != null) continue;
-
-                    String serializedRoot = BlockHelpers.getPDC(block).get(ROOT_KEY, DataType.STRING);
-                    if (serializedRoot == null) continue;
-                    Location rootLoc = new BlockLocation(serializedRoot).toLocation(block.getWorld());
-                    float yaw = BlockHelpers.getPDC(block).getOrDefault(ORIENTATION_KEY, PersistentDataType.FLOAT, 0f);
-
-                    //OraxenFurniture.remove(block.getLocation(), null);
-                    mechanic.getLocations(yaw, rootLoc, mechanic.getBarriers()).forEach(loc -> {
-                        loc.getBlock().setType(Material.AIR);
-                        BlockHelpers.removePDC(loc.getBlock());
-                    });
-                    mechanic.place(rootLoc, yaw, BlockFace.UP);
-                }
+                });
             }), OraxenPlugin.get());
         }
     }
 
+    public static void repair(Block block, FurnitureMechanic mechanic) {
+        var data = BlockHelpers.getPDC(block);
+        BlockLocation root = BlockLocation.parseOrNull(data.get(ROOT_KEY, DataType.STRING));
+        if (root == null) return;
+        Location origin = root.toLocation(block.getWorld());
+        if (!origin.isChunkLoaded() || !Bukkit.isOwnedByCurrentRegion(origin)) return;
+        // A barrier can belong to furniture rooted in a different chunk.
+        if (!origin.getChunk().isEntitiesLoaded() || mechanic.getBaseEntity(block) != null) return;
+
+        float yaw = data.getOrDefault(ORIENTATION_KEY, PersistentDataType.FLOAT, 0f);
+        var barriers = mechanic.getLocations(yaw, origin, mechanic.getBarriers());
+        for (Location location : barriers) {
+            if (!location.isChunkLoaded() || !Bukkit.isOwnedByCurrentRegion(location)) return;
+            Block target = location.getBlock();
+            if (target.getType() == Material.BARRIER) {
+                if (OraxenFurniture.getFurnitureMechanic(target) != mechanic
+                        || !root.toString().equals(BlockHelpers.getPDC(target).get(ROOT_KEY, DataType.STRING))) return;
+            } else if (!BlockHelpers.isReplaceable(target)) return;
+        }
+        for (Location location : barriers) {
+            if (location.getBlock().getType() != Material.BARRIER) continue;
+            location.getBlock().setType(Material.AIR);
+            BlockHelpers.removePDC(location.getBlock());
+        }
+        mechanic.place(origin, yaw, BlockFace.UP);
+    }
 }

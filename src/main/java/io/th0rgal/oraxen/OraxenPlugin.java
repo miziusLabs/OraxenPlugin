@@ -353,10 +353,8 @@ public class OraxenPlugin extends JavaPlugin {
             }
         }
         var um = uploadManager;
-        if (um != null) {
-            return um.getHostingProvider().getPackURL();
-        }
-        return null;
+        var pack = um == null ? null : um.getPublishedPack();
+        return pack == null ? null : pack.getPackURL();
     }
 
     /**
@@ -376,10 +374,8 @@ public class OraxenPlugin extends JavaPlugin {
             }
         }
         var um = uploadManager;
-        if (um != null) {
-            return um.getHostingProvider().getOriginalSHA1();
-        }
-        return null;
+        var pack = um == null ? null : um.getPublishedPack();
+        return pack == null ? null : pack.getOriginalSHA1();
     }
 
     public FontManager getFontManager() {

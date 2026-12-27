@@ -27,7 +27,6 @@ import org.bukkit.block.Block;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.HumanEntity;
-import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -42,11 +41,10 @@ public class StorageMechanic {
 
     // Use thread-safe collections for Folia compatibility (concurrent region thread access)
     // Private to enforce all access goes through lock-aware methods and prevent external dupe vectors
-    private static final Set<Player> playerStorages = ConcurrentHashMap.newKeySet();
+    private static final Map<Player, StorageGui> playerStorages = new ConcurrentHashMap<>();
     private static final Map<Block, StorageGui> blockStorages = new ConcurrentHashMap<>();
     private static final Map<Entity, StorageGui> frameStorages = new ConcurrentHashMap<>();
     private static final Set<Block> lockedBlockStorages = ConcurrentHashMap.newKeySet();
-    private static final Map<Block, ItemStack[]> pendingBlockContents = new ConcurrentHashMap<>();
     private static final Set<UUID> lockedEntityStorages = ConcurrentHashMap.newKeySet();
     public static final NamespacedKey STORAGE_KEY = new NamespacedKey(OraxenPlugin.get(), "storage");
     public static final NamespacedKey PERSONAL_STORAGE_KEY = new NamespacedKey(OraxenPlugin.get(), "personal_storage");
@@ -61,95 +59,20 @@ public class StorageMechanic {
     private final float pitch;
 
     public static void clearRuntimeCaches() {
-        // Reload may run on any command thread; block PDC lives in the chunk and
-        // furniture entities belong to their region, so hop to the owning
-        // region/entity thread before persisting (Folia thread-checks both).
-        for (Map.Entry<Block, StorageGui> entry : blockStorages.entrySet()) {
-            Block block = entry.getKey();
-            StorageGui gui = entry.getValue();
-            if (block == null || gui == null) continue;
-            SchedulerUtil.runAtLocation(block.getLocation(), () -> {
-                ItemStack[] items = snapshotContents(gui);
-                // Clear immediately after the snapshot so viewers cannot extract
-                // already-persisted items before the deferred close (dupe).
-                gui.getInventory().clear();
-                BlockHelpers.getPDC(block).set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-                closeAllViewers(gui);
-            });
-        }
-        for (Map.Entry<Entity, StorageGui> entry : frameStorages.entrySet()) {
-            Entity entity = entry.getKey();
-            StorageGui gui = entry.getValue();
-            if (entity == null || gui == null) continue;
-            SchedulerUtil.runForEntity(entity, () -> {
-                ItemStack[] items = snapshotContents(gui);
-                gui.getInventory().clear();
-                persistEntityStorage(entity, items);
-                closeAllViewers(gui);
-            }, () -> {
-            });
-        }
-        for (Player player : playerStorages) {
-            persistPersonalStorage(player);
-        }
-        blockStorages.clear();
-        frameStorages.clear();
-        playerStorages.clear();
-        lockedBlockStorages.clear();
-        pendingBlockContents.clear();
-        lockedEntityStorages.clear();
-    }
-
-    private static void persistEntityStorage(@Nullable Entity entity, ItemStack[] items) {
-        if (entity == null) return;
-
-        entity.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-
-        ItemStack furnitureItem = FurnitureMechanic.getFurnitureItem(entity);
-        if (furnitureItem == null) return;
-
-        ItemMeta itemMeta = furnitureItem.getItemMeta();
-        if (itemMeta == null) return;
-
-        PersistentDataContainer itemPdc = itemMeta.getPersistentDataContainer();
-        if (!itemPdc.has(STORAGE_KEY, DataType.ITEM_STACK_ARRAY)) return;
-
-        itemPdc.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-        furnitureItem.setItemMeta(itemMeta);
-        FurnitureMechanic.setFurnitureItem(entity, furnitureItem);
-    }
-
-    private static void persistPersonalStorage(@Nullable Player player) {
-        if (player == null || !player.isOnline()) return;
-
-        SchedulerUtil.runForEntity(player, () -> {
-            ItemStack[] items = player.getOpenInventory().getTopInventory().getContents();
-            player.getPersistentDataContainer().set(PERSONAL_STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-        }, () -> {
-        });
-    }
-
-    private static ItemStack[] resolveBlockStorageItems(@NotNull Block block, @Nullable StorageGui gui) {
-        PersistentDataContainer pdc = BlockHelpers.getPDC(block);
-        return (blockStorages.containsKey(block) && gui != null)
-                ? gui.getInventory().getContents()
-                : pdc.getOrDefault(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, new ItemStack[]{});
-    }
-
-    private static ItemStack[] resolveEntityStorageItems(@NotNull Entity baseEntity, @Nullable StorageGui gui) {
-        PersistentDataContainer pdc = baseEntity.getPersistentDataContainer();
-        return (frameStorages.containsKey(baseEntity) && gui != null)
-                ? gui.getInventory().getContents()
-                : pdc.getOrDefault(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, new ItemStack[]{});
-    }
-
-    private static void closeAllViewers(@Nullable StorageGui gui) {
-        if (gui == null) return;
-        HumanEntity[] viewers = gui.getInventory().getViewers().toArray(new HumanEntity[0]);
-        for (HumanEntity viewer : viewers) {
-            SchedulerUtil.runForEntityLater(viewer, 1L, () -> gui.close(viewer), () -> {
-            });
-        }
+        // Leave each live GUI available until its owner can persist and detach it.
+        blockStorages.forEach((block, gui) -> SchedulerUtil.runAtLocation(block.getLocation(), () -> {
+            if (!blockStorages.remove(block, gui)) return;
+            BlockHelpers.getPDC(block).set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
+            closeGuiViewers(gui);
+        }));
+        frameStorages.forEach((entity, gui) -> SchedulerUtil.runOnOwningThread(entity, () -> {
+            if (!frameStorages.remove(entity, gui)) return;
+            entity.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
+            closeGuiViewers(gui);
+        }));
+        playerStorages.forEach((player, gui) -> SchedulerUtil.runOnOwningThread(player, () -> {
+            if (playerStorages.get(player) == gui) gui.close(player);
+        }));
     }
 
     private static boolean isBlockStorageLocked(@Nullable Block block) {
@@ -166,10 +89,6 @@ public class StorageMechanic {
 
     private static boolean canPersistEntityStorage(@NotNull Entity entity, @Nullable StorageGui gui) {
         return gui != null && frameStorages.get(entity) == gui && !isEntityStorageLocked(entity);
-    }
-
-    private static ItemStack[] snapshotContents(@NotNull StorageGui gui) {
-        return Arrays.copyOf(gui.getInventory().getContents(), gui.getInventory().getSize());
     }
 
     private static void closeGuiViewers(@Nullable StorageGui gui) {
@@ -235,7 +154,7 @@ public class StorageMechanic {
         Material blockType = block.getType();
         if (blockType != Material.NOTE_BLOCK && blockType != Material.TRIPWIRE && blockType != Material.CHORUS_PLANT) return;
         if (isBlockStorageLocked(block)) return;
-        StorageGui storageGui = blockStorages.computeIfAbsent(block, b -> createGui(b, null));
+        StorageGui storageGui = blockStorages.computeIfAbsent(block, this::createGui);
         if (storageGui == null) return;
         storageGui.open(player);
         if (hasOpenSound() && block.getLocation().isWorldLoaded())
@@ -307,30 +226,10 @@ public class StorageMechanic {
     public boolean dropStorageContent(Block block, @Nullable String itemId) {
         if (!lockedBlockStorages.add(block)) return false;
         try {
-            StorageGui gui = blockStorages.remove(block);
-            pendingBlockContents.remove(block);
-            PersistentDataContainer pdc = BlockHelpers.getPDC(block);
-            ItemStack[] items = gui != null ? snapshotContents(gui) : resolveBlockStorageItems(block, null);
-            pdc.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-            closeGuiViewers(gui);
-
-            boolean droppedShulker = false;
-            if (isShulker()) {
-                boolean hasContents = Arrays.stream(items).anyMatch(item -> item != null && !item.getType().isAir());
-                ItemBuilder shulkerBuilder = itemId != null && hasContents ? OraxenItems.getItemById(itemId) : null;
-                if (shulkerBuilder != null) {
-                    ItemStack shulker = shulkerBuilder.build();
-                    ItemUtils.editItemMeta(shulker, shulkerMeta ->
-                            shulkerMeta.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items));
-                    block.getWorld().dropItemNaturally(block.getLocation(), shulker);
-                    droppedShulker = true;
-                }
-            } else for (ItemStack item : items) {
-                if (item == null) continue;
-                block.getWorld().dropItemNaturally(block.getLocation(), item);
-            }
-            pdc.remove(STORAGE_KEY);
-            return droppedShulker;
+            ItemStack[] items = getStorageContents(block);
+            closeGuiViewers(blockStorages.remove(block));
+            BlockHelpers.getPDC(block).remove(STORAGE_KEY);
+            return dropContents(block.getLocation(), itemId, items, null);
         } finally {
             // blockStorages.remove() already called at start of try block
             lockedBlockStorages.remove(block);
@@ -338,33 +237,37 @@ public class StorageMechanic {
     }
 
     public void dropStorageContent(FurnitureMechanic mechanic, Entity baseEntity) {
+        dropFurnitureStorage(mechanic, baseEntity);
+    }
+
+    public boolean dropFurnitureStorage(FurnitureMechanic mechanic, Entity baseEntity) {
         UUID entityId = baseEntity.getUniqueId();
-        if (!lockedEntityStorages.add(entityId)) return;
+        if (!lockedEntityStorages.add(entityId)) return false;
         try {
-            StorageGui gui = frameStorages.remove(baseEntity);
-            PersistentDataContainer pdc = baseEntity.getPersistentDataContainer();
-            ItemStack[] items = gui != null ? snapshotContents(gui) : resolveEntityStorageItems(baseEntity, null);
-            pdc.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items);
-
-            closeGuiViewers(gui);
-
-            if (isShulker()) {
-                ItemStack defaultItem = OraxenItems.getItemById(mechanic.getItemID()).build();
-                ItemStack shulker = FurnitureMechanic.getDropItem(baseEntity, mechanic.getItemID(), defaultItem);
-                ItemUtils.editItemMeta(shulker, meta ->
-                        meta.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items));
-                baseEntity.getWorld().dropItemNaturally(baseEntity.getLocation(), shulker);
-
-            } else for (ItemStack item : items) {
-                if (item == null) continue;
-                baseEntity.getWorld().dropItemNaturally(baseEntity.getLocation(), item);
-            }
-
-            pdc.remove(STORAGE_KEY);
+            ItemStack[] items = getStorageContents(baseEntity);
+            closeGuiViewers(frameStorages.remove(baseEntity));
+            baseEntity.getPersistentDataContainer().remove(STORAGE_KEY);
+            return dropContents(baseEntity.getLocation(), mechanic.getItemID(), items, baseEntity);
         } finally {
-            // frameStorages.remove() already called at start of try block
             lockedEntityStorages.remove(entityId);
         }
+    }
+
+    private boolean dropContents(Location location, @Nullable String itemId, ItemStack[] items, @Nullable Entity entity) {
+        ItemBuilder builder = isShulker() && itemId != null ? OraxenItems.getItemById(itemId) : null;
+        for (ItemStack item : items) {
+            if (item == null || item.getType().isAir()) continue;
+            if (builder != null) {
+                ItemStack shulker = builder.build();
+                if (entity != null) shulker = FurnitureMechanic.getDropItem(entity, itemId, shulker);
+                ItemUtils.editItemMeta(shulker, meta ->
+                        meta.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, items));
+                location.getWorld().dropItemNaturally(location, shulker);
+                return true;
+            }
+            location.getWorld().dropItemNaturally(location, item);
+        }
+        return false;
     }
 
     public int getRows() {
@@ -468,6 +371,16 @@ public class StorageMechanic {
         return volume;
     }
 
+    public static StorageGui storageGui(String title, int rows, @Nullable ItemStack[] contents) {
+        // Keep occupied rows accessible after a resize until the owner empties them.
+        int size = contents == null ? 0 : contents.length;
+        while (size > rows * 9 && (contents[size - 1] == null || contents[size - 1].getType().isAir())) size--;
+        int visibleRows = Math.max(rows, (size + 8) / 9);
+        StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(title)).rows(visibleRows).create();
+        if (size > 0) gui.getInventory().setContents(size == contents.length ? contents : Arrays.copyOf(contents, size));
+        return gui;
+    }
+
     private StorageGui createDisposalGui(Location location, @Nullable Entity baseEntity) {
         StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(title)).rows(rows).create();
 
@@ -486,7 +399,8 @@ public class StorageMechanic {
 
     private StorageGui createPersonalGui(Player player, @Nullable Entity baseEntity) {
         PersistentDataContainer storagePDC = player.getPersistentDataContainer();
-        StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(title)).rows(rows).create();
+        StorageGui gui = storageGui(title, rows,
+                storagePDC.get(PERSONAL_STORAGE_KEY, DataType.ITEM_STACK_ARRAY));
 
         // Slight delay to catch stacks sometimes moving too fast
         gui.setDefaultClickAction(event -> {
@@ -498,14 +412,10 @@ public class StorageMechanic {
             }
         });
 
-        gui.setOpenGuiAction(event -> {
-            playerStorages.add(player);
-            if (storagePDC.has(PERSONAL_STORAGE_KEY, DataType.ITEM_STACK_ARRAY))
-                gui.getInventory().setContents(Objects.requireNonNull(storagePDC.get(PERSONAL_STORAGE_KEY, DataType.ITEM_STACK_ARRAY)));
-        });
+        gui.setOpenGuiAction(event -> playerStorages.put(player, gui));
 
         gui.setCloseGuiAction(event -> {
-            playerStorages.remove(player);
+            playerStorages.remove(player, gui);
             storagePDC.set(PERSONAL_STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
             if (hasCloseSound() && player.getLocation().isWorldLoaded())
                 AdventureUtils.playSound(player.getLocation(), closeSound, Sound.Source.MASTER, volume, pitch);
@@ -515,115 +425,46 @@ public class StorageMechanic {
         return gui;
     }
 
-    private StorageGui createGui(Block block, @Nullable ItemFrame frame) {
+    private StorageGui createGui(Block block) {
         Location location = block.getLocation();
-        PersistentDataContainer storagePDC = BlockHelpers.getPDC(block);
-        StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(title)).rows(rows).create();
-
-        // Slight delay to catch stacks sometimes moving too fast
-        gui.setDefaultClickAction(event -> {
-            if (event.getCursor() != null && event.getCursor().getType() != Material.AIR || event.getCurrentItem() != null) {
-                SchedulerUtil.runAtLocationLater(location, 3L, () ->
-                        {
-                            if (!canPersistBlockStorage(block, gui)) return;
-                            storagePDC.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
-                        });
-            }
-        });
-        gui.setOpenGuiAction(event -> {
-            if (isBlockStorageLocked(block)) return;
-            ItemStack[] pending = pendingBlockContents.get(block);
-            if (pending != null) gui.getInventory().setContents(pending);
-            else if (storagePDC.has(STORAGE_KEY, DataType.ITEM_STACK_ARRAY))
-                gui.getInventory().setContents(storagePDC.getOrDefault(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, new ItemStack[]{}));
-        });
-
+        StorageGui gui = storageGui(title, rows, getStorageContents(block));
+        Runnable persist = () -> {
+            if (canPersistBlockStorage(block, gui))
+                BlockHelpers.getPDC(block).set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
+        };
+        gui.setDefaultClickAction(event -> SchedulerUtil.runAtLocationLater(location, 3L, persist));
         gui.setCloseGuiAction(event -> {
-            ItemStack[] contents = snapshotContents(gui);
-            Runnable persist = () -> {
+            Runnable close = () -> {
                 if (!canPersistBlockStorage(block, gui)) return;
-                storagePDC.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, contents);
-                if (hasCloseSound() && block.getLocation().isChunkLoaded())
-                    AdventureUtils.playSound(location, closeSound, Sound.Source.MASTER, volume, pitch);
-                if (frame != null) playOpenAnimation(frame, closeAnimation);
-            };
-            if (Bukkit.isOwnedByCurrentRegion(location)) {
-                // This write is the newest, so an older snapshot from another region must not win later
-                pendingBlockContents.remove(block);
                 persist.run();
-                return;
-            }
-            // The viewer closed from another region (teleport, quit) and the chunk PDC belongs to the block's region.
-            // Reopening before the write lands must use this snapshot, not the older PDC contents.
-            pendingBlockContents.put(block, contents);
-            SchedulerUtil.runAtLocation(location, () -> {
-                // Skip the write if a newer close already replaced or persisted this snapshot
-                if (pendingBlockContents.remove(block, contents)) persist.run();
-            });
+                if (gui.getInventory().getViewers().stream().allMatch(event.getPlayer()::equals))
+                    blockStorages.remove(block, gui);
+                if (hasCloseSound() && location.isChunkLoaded())
+                    AdventureUtils.playSound(location, closeSound, Sound.Source.MASTER, volume, pitch);
+            };
+            if (Bukkit.isOwnedByCurrentRegion(location)) close.run();
+            else SchedulerUtil.runAtLocation(location, close);
         });
-
         return gui;
     }
 
-    private void persistEntityStorageLater(Entity baseEntity, StorageGui gui, PersistentDataContainer storagePDC) {
-        SchedulerUtil.runForEntityLater(baseEntity, 3L, () -> {
-            if (!canPersistEntityStorage(baseEntity, gui)) return;
-            storagePDC.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
-        }, () -> {});
-    }
-
-    private void loadEntityStorageContents(StorageGui gui, Entity baseEntity, PersistentDataContainer storagePDC,
-                                           boolean shulker, @Nullable PersistentDataContainer shulkerPDC) {
-        if (isEntityStorageLocked(baseEntity)) return;
-        if (gui.getInventory().getViewers().size() > 1) return;
-
-        ItemStack[] contents = !shulker && storagePDC.has(STORAGE_KEY, DataType.ITEM_STACK_ARRAY)
-                ? storagePDC.getOrDefault(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, new ItemStack[]{})
-                : shulker && shulkerPDC != null && shulkerPDC.has(STORAGE_KEY, DataType.ITEM_STACK_ARRAY)
-                ? shulkerPDC.getOrDefault(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, new ItemStack[]{})
-                : new ItemStack[]{};
-        gui.getInventory().setContents(contents);
-    }
-
-    private void persistEntityStorageOnClose(StorageGui gui, Entity baseEntity, PersistentDataContainer storagePDC,
-                                             boolean shulker, @Nullable PersistentDataContainer shulkerPDC) {
-        if (!canPersistEntityStorage(baseEntity, gui)) return;
-        if (gui.getInventory().getViewers().size() <= 1) {
-            if (shulker && shulkerPDC != null) {
-                shulkerPDC.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
-            } else {
-                storagePDC.set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
-            }
-        }
-    }
-
-    private StorageGui createGui(Entity baseEntity) {
-        Location location = baseEntity.getLocation();
-        ItemStack furnitureItem = FurnitureMechanic.getFurnitureItem(baseEntity);
-        if (furnitureItem == null) return null;
-        PersistentDataContainer storagePDC = baseEntity.getPersistentDataContainer();
-        PersistentDataContainer itemPDC = furnitureItem.getItemMeta().getPersistentDataContainer();
-        boolean shulker = isShulker();
-        PersistentDataContainer shulkerPDC = shulker ? itemPDC : null;
-        StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(title)).rows(rows).create();
-
-        // Slight delay to catch stacks sometimes moving too fast
-        gui.setDefaultClickAction(event -> {
-            if (event.getCursor() != null && event.getCursor().getType() != Material.AIR || event.getCurrentItem() != null) {
-                persistEntityStorageLater(baseEntity, gui, storagePDC);
-            }
-        });
-
-        // If it's a shulker, get the itemstack array of the items pdc, otherwise use the frame pdc
-        gui.setOpenGuiAction(event -> loadEntityStorageContents(gui, baseEntity, storagePDC, shulker, shulkerPDC));
-
-        gui.setCloseGuiAction(event -> {
-            persistEntityStorageOnClose(gui, baseEntity, storagePDC, shulker, shulkerPDC);
-            if (hasCloseSound() && baseEntity.getLocation().isChunkLoaded())
+    private StorageGui createGui(Entity entity) {
+        StorageGui gui = storageGui(title, rows, getStorageContents(entity));
+        Runnable persist = () -> {
+            if (canPersistEntityStorage(entity, gui))
+                entity.getPersistentDataContainer().set(STORAGE_KEY, DataType.ITEM_STACK_ARRAY, gui.getInventory().getContents());
+        };
+        gui.setDefaultClickAction(event -> SchedulerUtil.runForEntityLater(entity, 3L, persist, () -> {}));
+        gui.setCloseGuiAction(event -> SchedulerUtil.runOnOwningThread(entity, () -> {
+            if (!canPersistEntityStorage(entity, gui)) return;
+            persist.run();
+            if (gui.getInventory().getViewers().stream().allMatch(event.getPlayer()::equals))
+                frameStorages.remove(entity, gui);
+            Location location = entity.getLocation();
+            if (hasCloseSound() && location.isChunkLoaded())
                 AdventureUtils.playSound(location, closeSound, Sound.Source.MASTER, volume, pitch);
-            playOpenAnimation(baseEntity, closeAnimation);
-        });
-
+            playOpenAnimation(entity, closeAnimation);
+        }));
         return gui;
     }
 }

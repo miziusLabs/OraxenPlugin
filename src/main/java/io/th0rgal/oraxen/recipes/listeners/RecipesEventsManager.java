@@ -78,7 +78,7 @@ public class RecipesEventsManager implements Listener {
     public void onTrade(InventoryClickEvent event) {
         Inventory inventory = event.getInventory();
         if (!(inventory instanceof MerchantInventory merchantInventory)) return;
-        if (event.getSlot() != 2 || merchantInventory.getSelectedRecipe() == null) return;
+        if (event.getRawSlot() != 2 || merchantInventory.getSelectedRecipe() == null) return;
 
         String first = OraxenItems.getIdByItem(merchantInventory.getItem(0)), second = OraxenItems.getIdByItem(merchantInventory.getItem(1));
         ArrayList<ItemStack> ingredients = new ArrayList<>(merchantInventory.getSelectedRecipe().getIngredients());
@@ -141,7 +141,8 @@ public class RecipesEventsManager implements Listener {
     @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGHEST)
     public void onCraftItem(CraftItemEvent event) {
         RecipeState state = recipes;
-        Recipe recipe = resolveCrafting(event.getRecipe(), event.getInventory().getMatrix(), state);
+        Recipe selected = event.getRecipe();
+        Recipe recipe = resolveCrafting(selected, event.getInventory().getMatrix(), state);
         if (!hasPermission(event.getWhoClicked(), CustomRecipe.fromRecipe(recipe), state)
                 || !matchesRegisteredOraxenIngredients(state, recipe, event.getInventory().getMatrix())
                 || registration(state, recipe) == null
@@ -153,7 +154,7 @@ public class RecipesEventsManager implements Listener {
         ItemStack[] ingredients = event.getInventory().getMatrix();
         RecipeCrafting.Match match = registration == null ? null : registration.matcher().match(ingredients);
         boolean craftRemainders = hasCustomRemainders(recipe, ingredients);
-        if (match != null && (match.counted() || craftRemainders)) {
+        if (match != null && (match.counted() || craftRemainders || event.isShiftClick() && recipe != selected)) {
             CountedCrafting.take(event, registration.matcher(), match, registration.transform() == null,
                     (matched, matrix) -> withBackpackContents(registeredResult(recipe, registration, matched), matrix));
             return;
@@ -166,7 +167,7 @@ public class RecipesEventsManager implements Listener {
                     new RecipeCrafting.Match(null, CountedCrafting.usedOnce(ingredients)), true, (matched, matrix) -> crafted.clone());
             return;
         }
-        if (registration != null && registration.transform() == null && recipe != event.getRecipe())
+        if (registration != null && registration.transform() == null && recipe != selected)
             event.setCurrentItem(withBackpackContents(recipe.getResult(), event.getInventory().getMatrix()));
         // One transformed output depends on one source. Vanilla bulk crafting would reuse it.
         if (registration != null && registration.transform() != null) {

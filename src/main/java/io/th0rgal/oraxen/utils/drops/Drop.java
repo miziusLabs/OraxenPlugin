@@ -175,7 +175,9 @@ public class Drop {
     public void furnitureSpawns(Entity baseEntity, ItemStack itemInHand) {
         if (sourceID == null || sourceID.isEmpty()) return;
 
-        ItemStack baseItem = OraxenItems.getItemById(sourceID).build();
+        var builder = OraxenItems.getItemById(sourceID);
+        if (builder == null) return;
+        ItemStack baseItem = builder.build();
         Location location = baseEntity.getLocation().toBlockLocation();
         ItemStack furnitureItem = FurnitureMechanic.getDropItem(baseEntity, sourceID, baseItem);
 

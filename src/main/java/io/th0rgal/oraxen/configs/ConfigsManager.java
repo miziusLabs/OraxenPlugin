@@ -273,12 +273,12 @@ public class ConfigsManager {
         if (!legacySoundFile.exists())
             return;
 
-        YamlConfiguration legacyConfiguration = OraxenYaml.loadConfiguration(legacySoundFile);
+        YamlConfiguration legacyConfiguration = readConfig(legacySoundFile);
         SoundConfigMigration.migrateToNewFormat(legacyConfiguration);
 
         boolean soundsFileAlreadyExists = soundsFile.exists();
         YamlConfiguration soundsConfiguration = soundsFileAlreadyExists
-                ? OraxenYaml.loadConfiguration(soundsFile)
+                ? readConfig(soundsFile)
                 : legacyConfiguration;
         boolean changed = !soundsFileAlreadyExists
                 || SoundConfigMigration.mergeSounds(soundsConfiguration, legacyConfiguration);
@@ -310,14 +310,16 @@ public class ConfigsManager {
         }
     }
 
-    private YamlConfiguration loadSettings(File file) {
-        YamlConfiguration config;
+    private static YamlConfiguration readConfig(File file) {
         try {
-            config = SettingsFiles.read(file);
+            return SettingsFiles.read(file);
         } catch (IOException exception) {
-            throw new UncheckedIOException("Could not load Oraxen settings", exception);
+            throw new UncheckedIOException("Could not load " + file.getName(), exception);
         }
+    }
 
+    private YamlConfiguration loadSettings(File file) {
+        YamlConfiguration config = readConfig(file);
         String before = config.saveToString();
         SettingsUpdater.migrateBeforeDefaults(config);
         SettingsMigration.refreshBundledComments(config, defaultSettings);
@@ -338,7 +340,7 @@ public class ConfigsManager {
     private YamlConfiguration validate(ResourcesManager resourcesManager, String configName,
             YamlConfiguration defaultConfiguration) {
         File configurationFile = resourcesManager.extractConfiguration(configName);
-        YamlConfiguration configuration = OraxenYaml.loadConfiguration(configurationFile);
+        YamlConfiguration configuration = readConfig(configurationFile);
         boolean miningConfigMigrated = configName.equals("mechanics.yml")
                 && MiningConfigMigration.migrateFactory(configuration);
         boolean updated = miningConfigMigrated;

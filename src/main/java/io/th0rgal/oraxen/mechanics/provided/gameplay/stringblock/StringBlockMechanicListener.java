@@ -683,8 +683,6 @@ public class StringBlockMechanicListener implements Listener {
         }
 
         if (mechanic != null) {
-            OraxenBlocks.place(mechanic.getItemID(), target.getLocation());
-
             OraxenStringBlockPlaceEvent oraxenPlaceEvent = new OraxenStringBlockPlaceEvent(mechanic, target, player,
                     item, hand);
             if (!oraxenPlaceEvent.callEvent()) {
@@ -693,6 +691,7 @@ public class StringBlockMechanicListener implements Listener {
                     blockAbove.setBlockData(oldDataAbove);
                 return false;
             }
+            OraxenBlocks.place(mechanic.getItemID(), target.getLocation());
             if (mechanic.isStorage()) mechanic.getStorage().loadStorageContent(target, item);
 
             // Handle falling blocks

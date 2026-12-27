@@ -32,9 +32,7 @@ public class Lobfile implements HostingProvider {
 
     private final String apiKey;
     private final String packName;
-    private String packUrl;
-    private String sha1;
-    private UUID packUUID;
+    private volatile UploadedPack pack;
 
     public Lobfile(ConfigurationSection config) {
         this(
@@ -69,14 +67,11 @@ public class Lobfile implements HostingProvider {
             return false;
         }
 
-        try (HttpClient httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build()) {
-            PackHashes packHashes = calculateHashes(resourcePack);
-            sha1 = packHashes.sha1();
-            packUUID = UUID.nameUUIDFromBytes(HashUtils.hexToBytes(sha1));
-
-            try (MultipartBody body = MultipartBody.create()
-                    .addPart("file", resourcePack, buildUploadFileName(uploadPackName), "application/octet-stream")
-                    .addPart("sha_256", packHashes.sha256())) {
+        try (HttpClient httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
+             MultipartBody body = MultipartBody.create()
+                     .addPart("file", resourcePack, buildUploadFileName(uploadPackName), "application/octet-stream")) {
+            PackHashes packHashes = calculateHashes(body.fileSnapshot());
+            body.addPart("sha_256", packHashes.sha256());
             HttpRequest request = HttpRequest.newBuilder(URI.create(UPLOAD_URL))
                     .timeout(UPLOAD_TIMEOUT)
                     .header("X-API-Key", apiKey)
@@ -97,20 +92,19 @@ public class Lobfile implements HostingProvider {
             if (jsonOutput == null) return false;
 
             if (jsonOutput.has("success") && jsonOutput.get("success").getAsBoolean() && jsonOutput.has("url")) {
-                packUrl = jsonOutput.get("url").getAsString();
+                pack = UploadedPack.of(jsonOutput.get("url").getAsString(), packHashes.sha1());
                 return true;
             }
 
             logUploadError(jsonOutput);
             return false;
-            }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             Logs.logError("The resource pack has not been uploaded to Lobfile.");
             if (ex.getMessage() != null) Logs.logWarning(ex.getMessage());
             Logs.debug(ex);
             return false;
-        } catch (IllegalStateException | UncheckedIOException | IOException | NoSuchAlgorithmException ex) {
+        } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException | IOException | NoSuchAlgorithmException ex) {
             Logs.logError("The resource pack has not been uploaded to Lobfile.");
             if (ex.getMessage() != null) Logs.logWarning(ex.getMessage());
             Logs.debug(ex);
@@ -183,21 +177,25 @@ public class Lobfile implements HostingProvider {
 
     @Override
     public String getPackURL() {
-        return packUrl;
+        UploadedPack current = pack;
+        return current == null ? null : current.getPackURL();
     }
 
     @Override
     public byte[] getSHA1() {
-        return sha1 != null ? HashUtils.hexToBytes(sha1) : null;
+        UploadedPack current = pack;
+        return current == null ? null : current.getSHA1();
     }
 
     @Override
     public String getOriginalSHA1() {
-        return sha1;
+        UploadedPack current = pack;
+        return current == null ? null : current.getOriginalSHA1();
     }
 
     @Override
     public UUID getPackUUID() {
-        return packUUID;
+        UploadedPack current = pack;
+        return current == null ? null : current.getPackUUID();
     }
 }

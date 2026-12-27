@@ -913,6 +913,7 @@ public class FurnitureMechanic extends Mechanic {
             if (hasPlacementModels())
                 e.getPersistentDataContainer().set(PLACEMENT_KEY, PersistentDataType.STRING, surface.name().toLowerCase(Locale.ROOT));
             setEntityData(e, yaw, applyAppearance(e, baseItem), resolvedFacing);
+            if (storage != null) storage.loadStorageContent(e.getPersistentDataContainer(), originalItem);
             if (registerText) FurnitureTextRegistry.register(e, textDefinitions);
         });
         if (this.isModelEngine() && PluginUtils.isEnabled("ModelEngine")) {
@@ -1348,6 +1349,8 @@ public class FurnitureMechanic extends Mechanic {
         ItemUtils.editItemMeta(placed, meta -> {
             ItemUtils.setDisplayName(meta, ItemUtils.getDisplayName(original));
             if (mechanic == null) return;
+            // The live inventory replaces any contents left on the original display item.
+            if (mechanic.isStorage()) meta.getPersistentDataContainer().remove(StorageMechanic.STORAGE_KEY);
             if (mechanic.appearance != null || mechanic.eventAppearances.values().stream()
                     .anyMatch(model -> model.matches(placed.getType(), meta))) {
                 FurnitureAppearance.copyModel(original, meta);
@@ -1560,6 +1563,11 @@ public class FurnitureMechanic extends Mechanic {
         return true;
     }
 
+    public void removeEntities(Entity baseEntity, boolean solid) {
+        if (solid) removeSolid(baseEntity, baseEntity.getLocation(), getFurnitureYaw(baseEntity));
+        else removeNonSolidFurniture(baseEntity);
+    }
+
     public void removeNonSolidFurniture(Entity baseEntity) {
         removeBaseEntity(baseEntity);
     }
@@ -1770,8 +1778,8 @@ public class FurnitureMechanic extends Mechanic {
         PersistentDataContainer pdc = BlockHelpers.getPDC(block);
         if (pdc.isEmpty()) return null;
         String serializedRoot = pdc.get(ROOT_KEY, PersistentDataType.STRING);
-        if (serializedRoot == null) return null;
-        final BlockLocation blockLoc = new BlockLocation(serializedRoot);
+        BlockLocation blockLoc = BlockLocation.parseOrNull(serializedRoot);
+        if (blockLoc == null) return null;
         Location originLoc = blockLoc.toLocation(block.getWorld());
 
         if (pdc.has(BASE_ENTITY_KEY, DataType.UUID))

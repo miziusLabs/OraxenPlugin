@@ -486,6 +486,23 @@ class PackObfuscatorTest {
     }
 
     @Test
+    void itemDirectoriesIncludeCustomNamespaces() throws Exception {
+        List<VirtualFile> files = new ArrayList<>();
+        files.add(file("assets/minecraft/atlases/items.json", """
+                {"sources":[{"type":"directory","source":"item","prefix":"item/"}]}
+                """));
+        files.add(file("assets/oraxen/textures/item/ruby.png", "png"));
+
+        PackObfuscator.obfuscate(files, "SIMPLE", false);
+
+        VirtualFile atlas = files.stream().filter(file -> file.getPath().endsWith("/atlases/items.json")).findFirst().orElseThrow();
+        String json = new String(atlas.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        JsonObject sprite = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("sources").get(1).getAsJsonObject();
+        assertTrue(sprite.get("resource").getAsString().startsWith("oraxen:t/"));
+        assertEquals(sprite.get("resource"), sprite.get("sprite"));
+    }
+
+    @Test
     void nonBlockAtlasSinglesAreAddedForReferencedDirectories() throws Exception {
         List<VirtualFile> files = new ArrayList<>();
         files.add(file("assets/minecraft/atlases/paintings.json", """

@@ -5,7 +5,6 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.utils.MultipartBody;
-import io.th0rgal.oraxen.utils.HashUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
 import java.io.File;
@@ -24,9 +23,7 @@ public class Polymath implements HostingProvider {
     private static final Duration UPLOAD_TIMEOUT = Duration.ofMinutes(5);
 
     private final String serverAddress;
-    private String packUrl;
-    private String sha1;
-    private UUID packUUID;
+    private volatile UploadedPack pack;
 
     public Polymath(String serverAddress) {
         this.serverAddress = (serverAddress.startsWith("http://") || serverAddress.startsWith("https://") ? "" : "https://") + serverAddress + (serverAddress.endsWith("/") ? "" : "/");
@@ -44,7 +41,9 @@ public class Polymath implements HostingProvider {
                     .POST(body.bodyPublisher())
                     .build();
 
-            String responseString = httpClient.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() / 100 != 2) return false;
+            String responseString = response.body();
             JsonObject jsonOutput;
             try {
                 jsonOutput = JsonParser.parseString(responseString).getAsJsonObject();
@@ -54,9 +53,7 @@ public class Polymath implements HostingProvider {
                 return false;
             }
             if (jsonOutput.has("url") && jsonOutput.has("sha1")) {
-                packUrl = normalizePackUrl(jsonOutput.get("url").getAsString());
-                sha1 = jsonOutput.get("sha1").getAsString();
-                packUUID = UUID.nameUUIDFromBytes(HashUtils.hexToBytes(sha1));
+                pack = UploadedPack.of(normalizePackUrl(jsonOutput.get("url").getAsString()), jsonOutput.get("sha1").getAsString());
                 return true;
             }
 
@@ -93,22 +90,26 @@ public class Polymath implements HostingProvider {
 
     @Override
     public String getPackURL() {
-        return packUrl;
+        UploadedPack current = pack;
+        return current == null ? null : current.getPackURL();
     }
 
     @Override
     public byte[] getSHA1() {
-        return sha1 != null ? HashUtils.hexToBytes(sha1) : null;
+        UploadedPack current = pack;
+        return current == null ? null : current.getSHA1();
     }
 
     @Override
     public String getOriginalSHA1() {
-        return sha1;
+        UploadedPack current = pack;
+        return current == null ? null : current.getOriginalSHA1();
     }
 
     @Override
     public UUID getPackUUID() {
-        return packUUID;
+        UploadedPack current = pack;
+        return current == null ? null : current.getPackUUID();
     }
 
 }
