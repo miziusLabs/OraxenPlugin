@@ -7,9 +7,12 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   compile:
+    outputs:
+      report: ${{ steps.size.outputs.report }}
     name: Compile plugin
     runs-on: ubuntu-latest
     steps:
@@ -33,7 +36,68 @@ jobs:
         run: chmod +x gradlew
 
       - name: Compile plugin
-        run: ./gradlew compileJava :nms:java21:compileJava :nms:java25:compileJava --parallel --build-cache
+        run: ./gradlew :shadowJar --parallel --build-cache
+
+      - name: Download the base commit measurement
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&head_sha=$BASE" --jq '.workflow_runs[0].id // empty')
+          if [[ -n "$run_id" ]]; then
+            gh run download "$run_id" -n jar-size -D baseline
+          fi
+
+      - name: Report plugin size
+        id: size
+        continue-on-error: true
+        run: |
+          python3 .github/jar_size.py > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo 'report<<EOF'
+            cat report.md
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Save plugin size
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar-size
+          path: jar-size.json
+          overwrite: true
+
+  comment:
+    needs: compile
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.compile.outputs.report != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    continue-on-error: true
+    concurrency: jar-size-${{ github.event.number }}
+    steps:
+      - name: Update plugin size comment
+        uses: actions/github-script@v7
+        env:
+          REPORT: ${{ needs.compile.outputs.report }}
+        with:
+          script: |
+            const issue = { ...context.repo, issue_number: context.issue.number }
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: issue.issue_number })
+            if (pr.head.sha !== context.payload.pull_request.head.sha) return
+            const marker = '<!-- oraxen-jar-size -->'
+            const body = marker + '\n' + process.env.REPORT
+            const comments = await github.paginate(github.rest.issues.listComments, { ...issue, per_page: 100 })
+            const previous = comments.find(c => c.user.login === 'github-actions[bot]' && c.body?.startsWith(marker))
+            if (previous) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: previous.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...issue, body })
+            }
 
   test:
     name: Run tests
