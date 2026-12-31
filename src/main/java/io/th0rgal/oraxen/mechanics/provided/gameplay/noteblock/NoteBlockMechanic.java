@@ -66,7 +66,7 @@ public class NoteBlockMechanic extends Mechanic {
                 getItemID(),
                 section,
                 BlockStateCodec.MIN_NOTEBLOCK_VARIATION,
-                773
+                BlockStateCodec.MAX_NOTEBLOCK_VARIATION
         );
         breaking = new BlockBreaking(section, getItemID());
         placeable = section.contains("placeable") ? new Placeable(section) : null;

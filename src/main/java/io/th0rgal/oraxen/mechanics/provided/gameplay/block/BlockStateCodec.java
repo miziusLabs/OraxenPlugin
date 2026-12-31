@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
 public final class BlockStateCodec {
 
     public static final int MIN_NOTEBLOCK_VARIATION = 0;
-    public static final int MAX_NOTEBLOCK_VARIATION = 773;
+    public static final int MAX_NOTEBLOCK_VARIATION = 1123;
     private static final int NOTEBLOCK_OFFSET = 26;
 
     public static final int MIN_TRIPWIRE_VARIATION = 1;
@@ -36,14 +36,23 @@ public final class BlockStateCodec {
     private BlockStateCodec() {
     }
 
-    // ==================== NOTEBLOCK CODEC (0..773) ====================
+    // ==================== NOTEBLOCK CODEC ====================
 
     public static boolean isValidNoteBlockVariation(int variation) {
         return variation >= MIN_NOTEBLOCK_VARIATION && variation <= MAX_NOTEBLOCK_VARIATION;
     }
 
+    // Append the seven head instruments after both legacy power banks to keep saved IDs stable.
+    private static int instrumentIndex(int raw) {
+        return raw < 800 ? raw % 400 / 25 : 16 + (raw - 800) % 175 / 25;
+    }
+
+    private static boolean powered(int raw) {
+        return raw < 800 ? raw >= 400 : raw >= 975;
+    }
+
     public static @NotNull String getNoteBlockInstrumentName(int rawStateIndex) {
-        return switch ((rawStateIndex % 400) / 25) {
+        return switch (instrumentIndex(rawStateIndex)) {
             case 1 -> "basedrum";
             case 2 -> "snare";
             case 3 -> "hat";
@@ -59,13 +68,20 @@ public final class BlockStateCodec {
             case 13 -> "bit";
             case 14 -> "banjo";
             case 15 -> "pling";
+            case 16 -> "zombie";
+            case 17 -> "skeleton";
+            case 18 -> "creeper";
+            case 19 -> "dragon";
+            case 20 -> "wither_skeleton";
+            case 21 -> "piglin";
+            case 22 -> "custom_head";
             default -> "harp";
         };
     }
 
     public static @NotNull String formatNoteBlockVariantKey(int variation) {
         int raw = variation + NOTEBLOCK_OFFSET;
-        return formatNoteBlockVariantKey(getNoteBlockInstrumentName(raw), raw % 25, raw >= 400);
+        return formatNoteBlockVariantKey(getNoteBlockInstrumentName(raw), raw % 25, powered(raw));
     }
 
     public static @NotNull String formatNoteBlockVariantKey(@NotNull String instrument, int note, boolean powered) {
@@ -74,22 +90,22 @@ public final class BlockStateCodec {
 
     @SuppressWarnings("deprecation")
     public static int decodeNoteBlockVariation(@NotNull NoteBlock noteBlock) {
-        return (noteBlock.getInstrument().getType() * 25)
-                + noteBlock.getNote().getId()
-                + (noteBlock.isPowered() ? 400 : 0)
-                - NOTEBLOCK_OFFSET;
+        int instrument = noteBlock.getInstrument().getType();
+        int bank = instrument < 16 ? 0 : 400;
+        if (noteBlock.isPowered()) bank += instrument < 16 ? 400 : 175;
+        return bank + instrument * 25 + noteBlock.getNote().getId() - NOTEBLOCK_OFFSET;
     }
 
     @SuppressWarnings("deprecation")
     public static @NotNull NoteBlock encodeNoteBlockVariation(int variation) {
         int raw = variation + NOTEBLOCK_OFFSET;
         NoteBlock noteBlock = (NoteBlock) Bukkit.createBlockData(Material.NOTE_BLOCK);
-        Instrument instrument = Instrument.getByType((byte) ((raw % 400) / 25));
+        Instrument instrument = Instrument.getByType((byte) instrumentIndex(raw));
         if (instrument != null) {
             noteBlock.setInstrument(instrument);
         }
         noteBlock.setNote(new Note(raw % 25));
-        noteBlock.setPowered(raw >= 400);
+        noteBlock.setPowered(powered(raw));
         return noteBlock;
     }
 

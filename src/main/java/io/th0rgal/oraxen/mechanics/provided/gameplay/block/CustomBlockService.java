@@ -107,7 +107,7 @@ public final class CustomBlockService {
         if (block == null || !NoteBlockMechanicFactory.isEnabled() || block.getType() != Material.NOTE_BLOCK) {
             return null;
         }
-        return getNoteBlock(block.getBlockData());
+        return getNoteBlock(PlacedBlockIndex.variation(block));
     }
 
     public static @Nullable StringBlockMechanic getStringBlock(int variation) {
@@ -129,7 +129,7 @@ public final class CustomBlockService {
         if (block == null || !StringBlockMechanicFactory.isEnabled() || block.getType() != Material.TRIPWIRE) {
             return null;
         }
-        return getStringBlock(block.getBlockData());
+        return getStringBlock(PlacedBlockIndex.variation(block));
     }
 
     public static @Nullable ChorusBlockMechanic getChorusBlock(int variation) {
@@ -153,7 +153,7 @@ public final class CustomBlockService {
         if (block == null || !ChorusBlockMechanicFactory.isEnabled() || block.getType() != Material.CHORUS_PLANT) {
             return null;
         }
-        return getChorusBlock(block.getBlockData());
+        return getChorusBlock(PlacedBlockIndex.variation(block));
     }
 
     public static @Nullable ShapedBlockMechanic getShapedBlock(@Nullable Block block) {

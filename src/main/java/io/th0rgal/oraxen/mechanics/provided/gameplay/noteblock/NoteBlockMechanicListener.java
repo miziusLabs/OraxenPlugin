@@ -5,17 +5,21 @@ import io.th0rgal.oraxen.api.OraxenBlocks;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.api.events.noteblock.OraxenNoteBlockInteractEvent;
 import io.th0rgal.oraxen.api.events.noteblock.OraxenNoteBlockPlaceEvent;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.limitedplacing.LimitedPlacing;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.directional.DirectionalBlock;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
 import io.th0rgal.oraxen.nms.NMSHandlers;
-import io.th0rgal.oraxen.utils.*;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
+import io.th0rgal.oraxen.utils.*;
+import io.th0rgal.oraxen.utils.breaker.AdjacentNoteBlockUpdateHelper;
+import io.th0rgal.oraxen.utils.breaker.BreakerSystem;
+import io.th0rgal.oraxen.utils.breaker.HardnessModifier;
+import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.type.NoteBlock;
 import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
@@ -28,16 +32,9 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryCreativeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.world.GenericGameEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.RayTraceResult;
-
-import io.th0rgal.oraxen.utils.breaker.BreakerSystem;
-import io.th0rgal.oraxen.utils.breaker.AdjacentNoteBlockUpdateHelper;
-import io.th0rgal.oraxen.utils.breaker.HardnessModifier;
-
-import java.util.*;
 
 public class NoteBlockMechanicListener implements Listener {
 
@@ -77,7 +74,6 @@ public class NoteBlockMechanicListener implements Listener {
         };
     }
 
-
     public static class NoteBlockMechanicPaperListener implements Listener {
 
         @EventHandler
@@ -98,64 +94,24 @@ public class NoteBlockMechanicListener implements Listener {
     public static class NoteBlockMechanicPhysicsListener implements Listener {
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onPistonPush(BlockPistonExtendEvent event) {
-            if (event.getBlocks().stream().anyMatch(block -> block.getType().equals(Material.NOTE_BLOCK)))
+            if (event.getBlocks().stream().anyMatch(OraxenBlocks::isOraxenNoteBlock))
                 event.setCancelled(true);
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onPistonPull(BlockPistonRetractEvent event) {
-            if (event.getBlocks().stream().anyMatch(block -> block.getType().equals(Material.NOTE_BLOCK)))
+            if (event.getBlocks().stream().anyMatch(OraxenBlocks::isOraxenNoteBlock))
                 event.setCancelled(true);
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onBlockPhysics(final BlockPhysicsEvent event) {
-            final Block block = event.getBlock();
-            final Block aboveBlock = block.getRelative(BlockFace.UP);
-            final Block belowBlock = block.getRelative(BlockFace.DOWN);
-            // If block below is NoteBlock, it will be affected by the break
-            // Call updateAndCheck from it to fix vertical stack of NoteBlocks
-            // if belowBlock is not a NoteBlock we must ensure the above is not, if it is call updateAndCheck from block
-            if (belowBlock.getType() == Material.NOTE_BLOCK) {
-                event.setCancelled(true);
-                updateAndCheck(belowBlock);
-            } else if (aboveBlock.getType() == Material.NOTE_BLOCK) {
-                event.setCancelled(true);
-                updateAndCheck(aboveBlock);
-            }
-            if (block.getType() == Material.NOTE_BLOCK) {
-                event.setCancelled(true);
-                updateAndCheck(block);
-            }
+            if (OraxenBlocks.isOraxenNoteBlock(event.getBlock())) event.setCancelled(true);
         }
 
-        @EventHandler(priority = EventPriority.HIGHEST)
-        public void onNoteblockPowered(final GenericGameEvent event) {
-            if (event.getEvent() != GameEvent.NOTE_BLOCK_PLAY) return;
-            Location eventLoc = event.getLocation();
-            // The event is posted by the region owning this location, so it is already owned by this thread
-            if (eventLoc == null || !eventLoc.isWorldLoaded() || !eventLoc.isChunkLoaded()) return;
-
-            Block block = eventLoc.getBlock();
-            if (block == null || block.getType() != Material.NOTE_BLOCK) return;
-            NoteBlock data = (NoteBlock) block.getBlockData().clone();
-            SchedulerUtil.runAtLocationLater(block.getLocation(), 1L, () -> {
-                // The block may have been broken (or broken and replaced by another custom
-                // noteblock) between the note playing and this task running, in which case
-                // restoring the snapshot would resurrect the old block and allow duping.
-                // Compare the full block data, not just the type, so a different noteblock
-                // placed in the same tick is not overwritten with the stale snapshot.
-                if (!block.getBlockData().equals(data)) return;
-                block.setBlockData(data, false);
-            });
-        }
-
-        public void updateAndCheck(Block block) {
-            final Block blockAbove = block.getRelative(BlockFace.UP);
-            if (blockAbove.getType() == Material.NOTE_BLOCK)
-                blockAbove.getState().update(true, true);
-            Block nextBlock = blockAbove.getRelative(BlockFace.UP);
-            if (nextBlock.getType() == Material.NOTE_BLOCK) updateAndCheck(blockAbove);
+        @EventHandler
+        public void onPower(BlockRedstoneEvent event) {
+            if (OraxenBlocks.isOraxenNoteBlock(event.getBlock())) event.setNewCurrent(event.getOldCurrent());
         }
     }
 
@@ -312,26 +268,9 @@ public class NoteBlockMechanicListener implements Listener {
         finishAdjacentBlockChange(player, target, placedAgainst.getLocation());
     }
 
-    // If block is not a custom block, play the correct sound according to the below block or default
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onNotePlayed(final NotePlayEvent event) {
-        if (OraxenBlocks.isOraxenNoteBlock(event.getBlock())) {
-            event.setCancelled(true);
-            return;
-        }
-
-        if (event.getInstrument() != Instrument.PIANO) {
-            event.setCancelled(true);
-            return;
-        }
-        String blockType = event.getBlock().getRelative(BlockFace.DOWN).getType().toString().toLowerCase(Locale.ROOT);
-        Instrument fakeInstrument = INSTRUMENT_MAP.entrySet().stream()
-                .filter(e -> e.getValue().contains(blockType))
-                .map(Map.Entry::getKey)
-                .findFirst()
-                .orElse(Instrument.PIANO);
-        // This is deprecated, but seems to be without reason
-        event.setInstrument(fakeInstrument);
+    @EventHandler
+    public void onNotePlayed(NotePlayEvent event) {
+        if (OraxenBlocks.isOraxenNoteBlock(event.getBlock())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -440,10 +379,7 @@ public class NoteBlockMechanicListener implements Listener {
         if (placed.getType() != Material.NOTE_BLOCK) return;
         if (OraxenBlocks.isOraxenNoteBlock(OraxenItems.getIdByItem(event.getItemInHand()))) return;
 
-        // Only unpowered harp states are free of custom blocks, so keep just the placed note
-        NoteBlock data = (NoteBlock) Bukkit.createBlockData(Material.NOTE_BLOCK);
-        if (placed.getBlockData() instanceof NoteBlock placedData) data.setNote(placedData.getNote());
-        placed.setBlockData(data, false);
+        if (PlacedBlockIndex.variation(placed) >= 0) PlacedBlockIndex.remove(placed);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -504,16 +440,18 @@ public class NoteBlockMechanicListener implements Listener {
         else target = placedAgainst.getRelative(face);
         if (!BlockHelpers.isReplaceable(target.getType())) return false;
 
-        NoteBlockMechanic targetOraxen = OraxenBlocks.getNoteBlockMechanic(newData);
+        NoteBlockMechanic targetOraxen = OraxenBlocks.isOraxenNoteBlock(item) ? OraxenBlocks.getNoteBlockMechanic(newData) : null;
         if (targetOraxen != null && !targetOraxen.canPlaceOn(face, placedAgainst)) return false;
 
         final NoteBlockMechanic againstMechanic = OraxenBlocks.getNoteBlockMechanic(placedAgainst);
         // Store oldData incase event(s) is cancelled, set the target blockData
         // newData might be null in some scenarios
-        final BlockData oldData = target.getBlockData();
+        final var replaced = target.getState();
+        final BlockData oldData = replaced.getBlockData();
         if (newData != null) {
-            target.setBlockData(newData);
-            final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, target.getState(), placedAgainst, item, player, true, hand);
+            if (targetOraxen != null) PlacedBlockIndex.mark(target, Material.NOTE_BLOCK, targetOraxen.getCustomVariation());
+            target.setBlockData(newData, targetOraxen == null);
+            final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, replaced, placedAgainst, item, player, true, hand);
             final Material material = newData.getMaterial();
 
             if (!player.isSneaking() && againstMechanic != null
@@ -530,6 +468,7 @@ public class NoteBlockMechanicListener implements Listener {
 
             // Call the event and check if it is cancelled, if so reset BlockData
             if (!blockPlaceEvent.callEvent() || !blockPlaceEvent.canBuild()) {
+                if (targetOraxen != null) PlacedBlockIndex.remove(target);
                 target.setBlockData(oldData);
                 return false;
             }
@@ -540,6 +479,7 @@ public class NoteBlockMechanicListener implements Listener {
 
             OraxenNoteBlockPlaceEvent oraxenPlaceEvent = new OraxenNoteBlockPlaceEvent(targetOraxen, target, player, item, hand);
             if (!oraxenPlaceEvent.callEvent()) {
+                PlacedBlockIndex.remove(target);
                 target.setBlockData(oldData);
                 return false;
             }
@@ -577,28 +517,5 @@ public class NoteBlockMechanicListener implements Listener {
     private boolean isUnsupportedBlockAboveNoteBlock(Material material) {
         return material == Material.PISTON || material == Material.STICKY_PISTON
                 || material == Material.SHULKER_BOX || material.name().endsWith("_SHULKER_BOX");
-    }
-
-    // Used to determine what instrument to use when playing a note depending on below block
-    private static final Map<Instrument, List<String>> INSTRUMENT_MAP = createInstrumentMap();
-
-    private static Map<Instrument, List<String>> createInstrumentMap() {
-        Map<Instrument, List<String>> map = new EnumMap<>(Instrument.class);
-        map.put(Instrument.BELL, List.of("gold_block"));
-        map.put(Instrument.BASS_DRUM, List.of("stone", "netherrack", "bedrock", "observer", "coral", "obsidian", "anchor", "quartz"));
-        map.put(Instrument.FLUTE, List.of("clay"));
-        map.put(Instrument.CHIME, List.of("packed_ice"));
-        map.put(Instrument.GUITAR, List.of("wool"));
-        map.put(Instrument.XYLOPHONE, List.of("bone_block"));
-        map.put(Instrument.IRON_XYLOPHONE, List.of("iron_block"));
-        map.put(Instrument.COW_BELL, List.of("soul_sand"));
-        map.put(Instrument.DIDGERIDOO, List.of("pumpkin"));
-        map.put(Instrument.BIT, List.of("emerald_block"));
-        map.put(Instrument.BANJO, List.of("hay_bale"));
-        map.put(Instrument.PLING, List.of("glowstone"));
-        map.put(Instrument.BASS_GUITAR, List.of("wood"));
-        map.put(Instrument.SNARE_DRUM, List.of("sand", "gravel", "concrete_powder", "soul_soil"));
-        map.put(Instrument.STICKS, List.of("glass", "sea_lantern", "beacon"));
-        return Collections.unmodifiableMap(map);
     }
 }

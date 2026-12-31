@@ -1,6 +1,7 @@
 package io.th0rgal.oraxen.nms.handler.shared;
 
 import io.netty.channel.Channel;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockMechanicFactory;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
@@ -93,7 +94,8 @@ final class PacketHandler {
                 } catch (ReflectiveOperationException | LinkageError exception) {
                     Logs.logWarning("Failed to render custom trident.\n" + exception.getMessage());
                 }
-                ctx.write(transform(msg, recipeBook, furnitureBeds.isEmpty() ? null : receiver(ctx)), promise);
+                boolean needsViewer = !furnitureBeds.isEmpty() || BlockModelPackets.handles(msg) || msg instanceof ClientboundBundlePacket;
+                ctx.write(transform(msg, recipeBook, needsViewer ? receiver(ctx) : null), promise);
             }
 
             @Override
@@ -160,7 +162,10 @@ final class PacketHandler {
     private Object transform(Object packet, RecipeBookDisplays recipeBook, ServerPlayer receiver) {
         try {
             if (packet instanceof ClientboundBundlePacket bundle) return transformBundle(bundle, recipeBook, receiver);
-            if (receiver != null) {
+            if (receiver != null && BlockMechanicFactory.isEnabled()) {
+                packet = BlockModelPackets.transform(packet, receiver);
+            }
+            if (receiver != null && !furnitureBeds.isEmpty()) {
                 Object bed = furnitureBeds.transform(packet, receiver);
                 if (bed != packet) return bed;
             }

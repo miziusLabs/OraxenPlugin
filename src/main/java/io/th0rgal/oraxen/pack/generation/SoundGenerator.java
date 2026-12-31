@@ -88,6 +88,10 @@ class SoundGenerator {
         // Clear the sounds.json file of yaml configuration entries that should not be
         // there
         removeUnwantedSoundEntries(sounds);
+        // Older sounds.yml files mute these events globally and rely on listener replays.
+        sounds.removeIf(sound -> sound.getNamespace().equals("minecraft") && sound.isReplace()
+                && sound.getSounds().isEmpty()
+                && sound.getName().matches("block[.](wood|stone)[.](step|place|break|fall|hit)"));
 
         return sounds;
     }

@@ -5,10 +5,18 @@ import org.junit.jupiter.api.Test;
 import java.util.HashSet;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NoteBlockMechanicFactoryTest {
+
+    @Test
+    void headInstrumentsFollowTheExistingPoweredBank() {
+        assertEquals("instrument=pling,note=24,powered=true", NoteBlockMechanicFactory.getBlockstateVariantName(773));
+        assertEquals("instrument=zombie,note=0,powered=false", NoteBlockMechanicFactory.getBlockstateVariantName(774));
+        assertEquals("instrument=custom_head,note=24,powered=true", NoteBlockMechanicFactory.getBlockstateVariantName(1123));
+    }
 
     @Test
     void everyAcceptedVariationUsesItsOwnNonVanillaState() {

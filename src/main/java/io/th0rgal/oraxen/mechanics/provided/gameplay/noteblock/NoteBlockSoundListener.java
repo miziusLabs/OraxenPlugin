@@ -1,14 +1,14 @@
 package io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock;
 
-import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenBlocks;
 import io.th0rgal.oraxen.api.events.noteblock.OraxenNoteBlockBreakEvent;
 import io.th0rgal.oraxen.api.events.noteblock.OraxenNoteBlockPlaceEvent;
 import io.th0rgal.oraxen.utils.BlockHelpers;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import io.th0rgal.oraxen.utils.blocksounds.BlockAudioEngine;
-import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
-import io.th0rgal.oraxen.protection.AntiGriefLib;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -16,99 +16,54 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.block.BlockBreakEvent;
-import org.bukkit.event.block.BlockDamageAbortEvent;
 import org.bukkit.event.block.BlockDamageEvent;
-import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.BlockDamageAbortEvent;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.world.GenericGameEvent;
-import org.bukkit.event.world.WorldUnloadEvent;
-
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
-import static io.th0rgal.oraxen.utils.blocksounds.BlockSounds.*;
 
 public class NoteBlockSoundListener implements Listener {
-    // Use thread-safe collection for Folia compatibility (concurrent region thread access)
-    private final Map<Location, SchedulerUtil.ScheduledTask> breakerPlaySound = new ConcurrentHashMap<>();
+    private final Map<UUID, SchedulerUtil.ScheduledTask> hits = new ConcurrentHashMap<>();
 
-    @EventHandler
-    public void onWorldUnload(WorldUnloadEvent event) {
-        for (Map.Entry<Location, SchedulerUtil.ScheduledTask> entry : breakerPlaySound.entrySet()) {
-            if (entry.getKey().isWorldLoaded() || entry.getValue().isCancelled()) continue;
-            entry.getValue().cancel();
-            breakerPlaySound.remove(entry.getKey());
-        }
-    }
-
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onPlacingWood(final BlockPlaceEvent event) {
-        if (!NoteBlockMechanicFactory.isEnabled() || !NoteBlockMechanicFactory.areCustomSoundsEnabled()) return;
-        Block placed = event.getBlockPlaced();
-        if (placed.getBlockData().getSoundGroup().getPlaceSound() != Sound.BLOCK_WOOD_PLACE) return;
-        if (OraxenBlocks.isOraxenNoteBlock(placed)) return;
-
-        // Play sound for wood
-        BlockHelpers.playCustomBlockSound(placed.getLocation(), VANILLA_WOOD_PLACE, VANILLA_PLACE_VOLUME, VANILLA_PLACE_PITCH);
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST)
-    public void onBreakingWood(final BlockBreakEvent event) {
-        final Block block = event.getBlock();
-        Location location = block.getLocation();
-
-        if (breakerPlaySound.containsKey(location)) {
-            breakerPlaySound.get(location).cancel();
-            breakerPlaySound.remove(location);
-        }
-        if (!NoteBlockMechanicFactory.isEnabled() || !NoteBlockMechanicFactory.areCustomSoundsEnabled()) return;
-        if (block.getBlockData().getSoundGroup().getBreakSound() != Sound.BLOCK_WOOD_BREAK) return;
-        if (OraxenBlocks.isOraxenNoteBlock(block) || block.getType() == Material.MUSHROOM_STEM) return;
-
-        if (!event.isCancelled() && AntiGriefLib.canBreak(event.getPlayer(), location))
-            BlockHelpers.playCustomBlockSound(location, VANILLA_WOOD_BREAK, VANILLA_BREAK_VOLUME, VANILLA_BREAK_PITCH);
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onHitWood(final BlockDamageEvent event) {
-        if (!NoteBlockMechanicFactory.isEnabled() || !NoteBlockMechanicFactory.areCustomSoundsEnabled()) return;
+    // The timer-based breaker cancels damage events and handles its own hit sounds.
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onHitWood(BlockDamageEvent event) {
+        if (event.getInstaBreak()) return;
+        var player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        stopHits(id);
         Block block = event.getBlock();
-        Location location = block.getLocation();
-        SoundGroup soundGroup = block.getBlockData().getSoundGroup();
-
-        if ((block.getType() == Material.NOTE_BLOCK || block.getType() == Material.MUSHROOM_STEM)
-                && event.getInstaBreak()) {
-            // Let the normal BlockBreakEvent pipeline handle the removal so protection and
-            // custom-block cleanup are applied before the block is changed.
-            return;
-        }
-        if (soundGroup.getHitSound() != Sound.BLOCK_WOOD_HIT) return;
-        if (breakerPlaySound.containsKey(location)) return;
-
         NoteBlockMechanic mechanic = OraxenBlocks.getNoteBlockMechanic(block);
-        if (mechanic != null && mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
+        if (mechanic == null) return;
+        if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
             mechanic = mechanic.getDirectional().getParentMechanic();
+        if (mechanic == null || !mechanic.hasBlockSounds()) return;
+        var sounds = mechanic.getBlockSounds();
+        if (!sounds.hasHitSound()) return;
 
-        boolean custom = block.getType() == Material.NOTE_BLOCK && mechanic != null
-                && mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasHitSound();
-        BlockSounds blockSounds = custom ? mechanic.getBlockSounds() : null;
-        String sound = custom ? blockSounds.getHitSound() : VANILLA_WOOD_HIT;
-        float volume = custom ? blockSounds.getHitVolume() : VANILLA_HIT_VOLUME;
-        float pitch = custom ? blockSounds.getHitPitch() : VANILLA_HIT_PITCH;
-
-        SchedulerUtil.ScheduledTask task = SchedulerUtil.runAtLocationTimer(location, 2L, 4L, () ->
-                BlockHelpers.playCustomBlockSound(location, sound, volume, pitch));
-        breakerPlaySound.put(location, task);
+        var task = SchedulerUtil.runForEntityTimer(player, 1L, 4L, () -> {
+            if (!block.equals(player.getTargetBlockExact(8)) || !OraxenBlocks.isOraxenNoteBlock(block)) {
+                stopHits(id);
+                return;
+            }
+            BlockHelpers.playCustomBlockSound(block.getLocation(), sounds.getHitSound(), sounds.getHitVolume(), sounds.getHitPitch());
+        }, () -> hits.remove(id));
+        if (task != null) hits.put(id, task);
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST)
-    public void onStopHittingWood(final BlockDamageAbortEvent event) {
-        Location location = event.getBlock().getLocation();
-        if (breakerPlaySound.containsKey(location)) {
-            breakerPlaySound.get(location).cancel();
-            breakerPlaySound.remove(location);
-        }
+    private void stopHits(UUID id) {
+        var task = hits.remove(id);
+        if (task != null) task.cancel();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAbort(BlockDamageAbortEvent event) {
+        stopHits(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onBreak(BlockBreakEvent event) {
+        stopHits(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -138,19 +93,20 @@ public class NoteBlockSoundListener implements Listener {
         if (mechanic != null && mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
             mechanic = mechanic.getDirectional().getParentMechanic();
 
+        if (mechanic == null || !mechanic.hasBlockSounds()) return;
         String sound;
         float volume;
         float pitch;
         if (gameEvent == GameEvent.STEP) {
-            boolean check = block.getType() == Material.NOTE_BLOCK && mechanic != null && mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasStepSound();
-            sound = (check) ? mechanic.getBlockSounds().getStepSound() : VANILLA_WOOD_STEP;
-            volume = (check) ? mechanic.getBlockSounds().getStepVolume() : VANILLA_STEP_VOLUME;
-            pitch = (check) ? mechanic.getBlockSounds().getStepPitch() : VANILLA_STEP_PITCH;
+            if (!mechanic.getBlockSounds().hasStepSound()) return;
+            sound = mechanic.getBlockSounds().getStepSound();
+            volume = mechanic.getBlockSounds().getStepVolume();
+            pitch = mechanic.getBlockSounds().getStepPitch();
         } else if (gameEvent == GameEvent.HIT_GROUND) {
-            boolean check = (block.getType() == Material.NOTE_BLOCK && mechanic != null && mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasFallSound());
-            sound = (check) ? mechanic.getBlockSounds().getFallSound() : VANILLA_WOOD_FALL;
-            volume = (check) ? mechanic.getBlockSounds().getFallVolume() : VANILLA_FALL_VOLUME;
-            pitch = (check) ? mechanic.getBlockSounds().getFallPitch() : VANILLA_FALL_PITCH;
+            if (!mechanic.getBlockSounds().hasFallSound()) return;
+            sound = mechanic.getBlockSounds().getFallSound();
+            volume = mechanic.getBlockSounds().getFallVolume();
+            pitch = mechanic.getBlockSounds().getFallPitch();
         } else return;
 
         BlockHelpers.playCustomBlockSound(entityLoc, sound, SoundCategory.PLAYERS, volume, pitch);

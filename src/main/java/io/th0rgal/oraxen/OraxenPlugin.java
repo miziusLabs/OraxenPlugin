@@ -138,9 +138,9 @@ public class OraxenPlugin extends JavaPlugin {
             reloadCustomPaintings();
 
         // Auto-update Paper config for block updates (noteblock, tripwire, chorus)
-        var updatedSettings = PaperConfigUpdater.ensureAllBlockUpdatesDisabled();
+        var updatedSettings = PaperConfigUpdater.configureBlockUpdates();
         if (!updatedSettings.isEmpty()) {
-            Logs.logSuccess("The paper-global.yml settings <blue>" + String.join(", ", updatedSettings) + "</blue> were enabled automatically. A restart is required.");
+            Logs.logSuccess("The paper-global.yml settings <blue>" + String.join(", ", updatedSettings) + "</blue> were updated automatically. A restart is required.");
         }
 
         resourcePack = new ResourcePack();

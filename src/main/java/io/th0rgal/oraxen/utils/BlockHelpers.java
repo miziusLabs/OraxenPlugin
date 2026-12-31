@@ -4,6 +4,7 @@ import com.google.common.collect.Sets;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenBlocks;
 import io.th0rgal.oraxen.api.OraxenFurniture;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanic;
 import io.th0rgal.oraxen.nms.NMSHandler;
@@ -164,6 +165,7 @@ public class BlockHelpers {
      * @param plugin The plugin the block data belongs to
      * */
     public static void removePDC(Block block, JavaPlugin plugin) {
+        if (plugin == OraxenPlugin.get()) PlacedBlockIndex.forget(block);
         block.getChunk().getPersistentDataContainer().remove(blockKey(plugin, block));
         markPDCDirty(block, plugin);
     }

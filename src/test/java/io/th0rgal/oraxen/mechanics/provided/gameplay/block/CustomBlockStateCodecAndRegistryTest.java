@@ -60,7 +60,7 @@ class CustomBlockStateCodecAndRegistryTest {
             assertTrue(key.contains(",note=" + (raw % 25) + ",powered=" + powered));
         }
         assertFalse(BlockStateCodec.isValidNoteBlockVariation(-1));
-        assertFalse(BlockStateCodec.isValidNoteBlockVariation(776));
+        assertFalse(BlockStateCodec.isValidNoteBlockVariation(1124));
     }
 
     @Test
