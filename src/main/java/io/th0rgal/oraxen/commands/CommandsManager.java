@@ -226,8 +226,7 @@ public class CommandsManager {
                         Message.ITEM_NOT_FOUND.send(sender, AdventureUtils.tagResolver("item", itemID));
                         return;
                     }
-                    final int max = itemBuilder.hasMaxStackSize() ? itemBuilder.getMaxStackSize()
-                            : itemBuilder.getType().getMaxStackSize();
+                    final int max = itemBuilder.isUnstackable() ? 1 : itemBuilder.build().getMaxStackSize();
                     amount = capGiveAmountToInventory(amount, max);
                     // Build a fresh array per target: Inventory#addItem mutates the stacks it is
                     // handed, and these tasks may run in parallel on different region threads.

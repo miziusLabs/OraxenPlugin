@@ -529,16 +529,24 @@ public class ItemUpdater implements Listener {
         String id = OraxenItems.getIdByItem(oldItem);
         if (id == null) return oldItem;
 
-        // Oraxens Inventory adds a dumb PDC entry to items, this will remove them
-        // Done here over [ItemsView] as this method is called anyway and supports old items
-        ItemUtils.editItemMeta(oldItem, itemMeta -> {
-            itemMeta.getPersistentDataContainer().remove(IF_UUID);
-            itemMeta.getPersistentDataContainer().remove(MF_GUI);
-        });
+        // Keep the original intact so callers can detect and persist GUI tag cleanup.
+        PersistentDataContainer tags = oldItem.getItemMeta().getPersistentDataContainer();
+        if (tags.has(IF_UUID) || tags.has(MF_GUI)) {
+            ItemStack cleaned = oldItem.clone();
+            ItemUtils.editItemMeta(cleaned, meta -> {
+                meta.getPersistentDataContainer().remove(IF_UUID);
+                meta.getPersistentDataContainer().remove(MF_GUI);
+            });
+            return reconcile(cleaned, id);
+        }
+        return reconcile(oldItem, id);
+    }
 
-        Optional<ItemBuilder> optionalBuilder = OraxenItems.getOptionalItemById(id);
-        if (optionalBuilder.isEmpty() || optionalBuilder.get().getOraxenMeta().isNoUpdate()) return oldItem;
-        ItemBuilder newItemBuilder = optionalBuilder.get();
+    private static ItemStack reconcile(ItemStack oldItem, String id) {
+
+        ItemBuilder newItemBuilder = OraxenItems.getItemById(id);
+        if (newItemBuilder == null || !newItemBuilder.hasOraxenMeta() || newItemBuilder.getOraxenMeta().isNoUpdate())
+            return oldItem;
 
         // O(1) 64-bit schema fingerprint fast-path: skip full rebuild when the item already
         // matches the compiled template schema.

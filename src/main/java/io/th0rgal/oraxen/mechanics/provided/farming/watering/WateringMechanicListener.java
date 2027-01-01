@@ -43,6 +43,9 @@ public class WateringMechanicListener implements Listener {
         WateringMechanic mechanic = (WateringMechanic) factory.getMechanic(OraxenItems.getIdByItem(item));
         if (mechanic == null || !AntiGriefLib.canInteract(player, block.getLocation())) return;
 
+        var replacement = OraxenItems.getItemById(mechanic.isEmpty() ? mechanic.getFilledCanItem() : mechanic.getEmptyCanItem());
+        if (replacement == null) return;
+
         if (mechanic.isEmpty()) {
             Block source = player.getTargetBlockExact(5, FluidCollisionMode.SOURCE_ONLY);
             if (block.getType() == Material.WATER_CAULDRON) {
@@ -54,7 +57,7 @@ public class WateringMechanicListener implements Listener {
                 }
             } else if (source == null || source.getType() != Material.WATER
                     || !AntiGriefLib.canInteract(player, source.getLocation())) return;
-            replaceCan(player, item, mechanic.getFilledCanItem());
+            replaceCan(player, item, replacement.build());
             player.getWorld().playSound(player.getLocation(), Sound.ITEM_BUCKET_FILL, 1.0f, 1.0f);
             event.setCancelled(true);
             return;
@@ -73,13 +76,12 @@ public class WateringMechanicListener implements Listener {
         } else return;
 
         event.setCancelled(true);
-        replaceCan(player, item, mechanic.getEmptyCanItem());
+        replaceCan(player, item, replacement.build());
         player.getWorld().spawnParticle(ParticleWrapper.SPLASH, block.getLocation().add(0.5, 1, 0.5), 40);
         player.getWorld().playSound(block.getLocation(), Sound.ITEM_BUCKET_EMPTY, 1.0f, 1.0f);
     }
 
-    private void replaceCan(Player player, ItemStack stack, String itemId) {
-        ItemStack replacement = OraxenItems.getItemById(itemId).build();
+    private void replaceCan(Player player, ItemStack stack, ItemStack replacement) {
         if (stack.getAmount() == 1) player.getInventory().setItemInMainHand(replacement);
         else {
             stack.subtract();

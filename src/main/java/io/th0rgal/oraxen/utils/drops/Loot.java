@@ -35,9 +35,9 @@ public class Loot {
 
     public Loot(LinkedHashMap<String, Object> config, String sourceID) {
         this.probability = parseDouble(config.get("probability"), 1.0D);
-        if (config.getOrDefault("amount", "") instanceof String amount && amount.contains("..")) {
-            this.amount = Utils.parseToRange(amount);
-        } else this.amount = new IntegerRange(1,1);
+        String count = String.valueOf(config.getOrDefault("amount", 1)).trim();
+        IntegerRange range = Utils.parseToRange(count.contains("..") ? count : count + ".." + count);
+        this.amount = range.lowerBound() <= range.upperBound() ? range : new IntegerRange(range.upperBound(), range.lowerBound());
         this.silkTouchMode = SilkTouchMode.parse(config.get("silk-touch"));
         this.fortuneBonus = parseDouble(config.get("fortune"), 0.0D);
         this.config = config;
@@ -81,14 +81,17 @@ public class Loot {
     }
 
     public ItemStack getItemStack() {
-        if (itemStack == null) {
-            itemStack = resolveConfiguredItem();
-            if (itemStack == null) itemStack = resolveSourceItem();
-            if (itemStack == null)
-                Logs.logWarning("Failed to resolve loot item for source <blue>" + sourceID + "</blue> with config <blue>" + config + "</blue>");
-        }
+        ItemStack template = resolveTemplate();
+        return template == null ? null : ItemUpdater.updateItem(template.clone());
+    }
 
-        return itemStack != null ? ItemUpdater.updateItem(itemStack) : null;
+    ItemStack resolveTemplate() {
+        if (itemStack != null || config == null) return itemStack;
+        ItemStack resolved = resolveConfiguredItem();
+        if (resolved == null) resolved = resolveSourceItem();
+        if (resolved == null)
+            Logs.logWarning("Failed to resolve loot item for source <blue>" + sourceID + "</blue> with config <blue>" + config + "</blue>");
+        return resolved;
     }
 
     private ItemStack resolveConfiguredItem() {
@@ -149,13 +152,13 @@ public class Loot {
     }
 
     private String getAttemptedLookupTypes(String itemId) {
-        if (itemId.toLowerCase().startsWith("minecraft:")) return "vanilla material";
-        if (itemId.toLowerCase().startsWith("oraxen:")) return "Oraxen item";
+        if (itemId.toLowerCase(Locale.ROOT).startsWith("minecraft:")) return "vanilla material";
+        if (itemId.toLowerCase(Locale.ROOT).startsWith("oraxen:")) return "Oraxen item";
         return "Oraxen item and vanilla material";
     }
 
     private Material getMaterial(String itemId) {
-        String lowerItemId = itemId.toLowerCase();
+        String lowerItemId = itemId.toLowerCase(Locale.ROOT);
         if (lowerItemId.startsWith("oraxen:")) return null;
         String materialId = lowerItemId.startsWith("minecraft:") ? itemId.substring("minecraft:".length()) : itemId;
         return Material.matchMaterial(materialId);
@@ -214,15 +217,13 @@ public class Loot {
 
     private ItemStack getItem(int amountMultiplier, ItemStack tool, boolean enforceToolRequirements) {
         if (enforceToolRequirements && !canDropWith(tool)) return null;
-        ItemStack baseStack = getItemStack();
-        if (baseStack == null) return null;
-
-        ItemStack stack = baseStack.clone();
-        int dropAmount = ThreadLocalRandom.current().nextInt(amount.getLowerBound(), amount.getUpperBound() + 1);
+        ItemStack stack = getItemStack();
+        if (stack == null) return null;
+        int dropAmount = (int) ThreadLocalRandom.current().nextLong(amount.getLowerBound(), (long) amount.getUpperBound() + 1);
         int stackAmount = stack.getAmount() * amountMultiplier * applyFortune(dropAmount, tool);
         if (stackAmount <= 0) return null;
         stack.setAmount(stackAmount);
-        return ItemUpdater.updateItem(stack);
+        return stack;
     }
 
     public boolean canDropWith(ItemStack tool) {
@@ -289,7 +290,8 @@ public class Loot {
         ItemStack item = getItem(amountMultiplier, tool, enforceToolRequirements);
         if (item == null) return List.of();
 
-        int maxStackSize = Math.max(1, item.getMaxStackSize());
+        boolean unique = item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(ItemBuilder.UNSTACKABLE_KEY);
+        int maxStackSize = unique ? 1 : Math.max(1, item.getMaxStackSize());
         if (item.getAmount() <= maxStackSize) return List.of(item);
 
         List<ItemStack> items = new ArrayList<>();
@@ -297,6 +299,7 @@ public class Loot {
         while (remainingAmount > 0) {
             ItemStack splitItem = item.clone();
             splitItem.setAmount(Math.min(maxStackSize, remainingAmount));
+            if (unique) ItemBuilder.assignUniqueId(splitItem);
             items.add(splitItem);
             remainingAmount -= splitItem.getAmount();
         }

@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.utils.inventories;
 
+import io.th0rgal.oraxen.api.OraxenItems;
 import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -31,7 +32,8 @@ public final class PickItemUtils {
         ItemStack targetItem = inventory.getItem(targetSlot);
         if (targetItem != null && !targetItem.getType().isAir()) {
             int emptySlot = findEmptySlot(inventory, targetSlot);
-            if (emptySlot >= 0) inventory.setItem(emptySlot, targetItem);
+            if (emptySlot < 0) return;
+            inventory.setItem(emptySlot, targetItem);
         }
 
         inventory.setItem(targetSlot, item);
@@ -60,11 +62,15 @@ public final class PickItemUtils {
     }
 
     private static int findMatchingSlot(PlayerInventory inventory, ItemStack item) {
+        String id = OraxenItems.getIdByItem(item);
+        int fallback = -1;
         for (int slot = 0; slot < 36; slot++) {
             ItemStack candidate = inventory.getItem(slot);
-            if (candidate != null && candidate.isSimilar(item)) return slot;
+            if (candidate == null) continue;
+            if (candidate.isSimilar(item)) return slot;
+            if (fallback < 0 && id != null && id.equals(OraxenItems.getIdByItem(candidate))) fallback = slot;
         }
-        return -1;
+        return fallback;
     }
 
     private static int findEmptySlot(PlayerInventory inventory, int excludedSlot) {

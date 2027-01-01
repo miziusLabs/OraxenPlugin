@@ -41,6 +41,9 @@ public final class ItemCompiler {
             @NotNull ItemBuilder builder,
             @NotNull ItemReconciliationPolicy policy
     ) {
+        CompiledItemTemplate cached = builder.compiledTemplate();
+        if (cached != null && cached.itemId().equals(itemId) && cached.policy() == policy)
+            return cached.schemaFingerprint();
         ItemStack template = builder.build();
         return computeStackFingerprint(
                 itemId,
@@ -72,9 +75,12 @@ public final class ItemCompiler {
         }
 
         // Hash the complete template, excluding the per-instance UUID on legacy unstackable items.
-        if (unstackable && stack.hasItemMeta() && stack.getItemMeta().getPersistentDataContainer().has(ItemBuilder.UNSTACKABLE_KEY)) {
+        if (readSchemaHash(stack) != null || unstackable && stack.hasItemMeta()) {
             stack = stack.clone();
-            stack.editMeta(meta -> meta.getPersistentDataContainer().remove(ItemBuilder.UNSTACKABLE_KEY));
+            stack.editMeta(meta -> {
+                meta.getPersistentDataContainer().remove(SCHEMA_HASH_KEY);
+                if (unstackable) meta.getPersistentDataContainer().remove(ItemBuilder.UNSTACKABLE_KEY);
+            });
         }
         digest.update(stack.serializeAsBytes());
 

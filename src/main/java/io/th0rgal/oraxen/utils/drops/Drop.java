@@ -58,7 +58,7 @@ public class Drop {
     public Drop(List<String> hierarchy, List<Loot> loots, boolean silktouch, boolean fortune, String sourceID,
                 String minimalType, List<String> bestTools) {
         this.hierarchy = hierarchy;
-        this.loots = loots;
+        this.loots = new ArrayList<>(loots);
         this.silktouch = silktouch;
         this.fortune = fortune;
         this.sourceID = sourceID;
@@ -67,7 +67,7 @@ public class Drop {
     }
 
     public Drop(List<Loot> loots, boolean silktouch, boolean fortune, String sourceID) {
-        this.loots = loots;
+        this.loots = new ArrayList<>(loots);
         this.silktouch = silktouch;
         this.fortune = fortune;
         this.sourceID = sourceID;
@@ -156,6 +156,7 @@ public class Drop {
     }
 
     public Drop setLoots(List<Loot> loots) {
+        if (this.loots == loots) return this;
         this.loots.clear();
         this.loots.addAll(loots);
         return this;
@@ -165,9 +166,11 @@ public class Drop {
         if (!canDrop(itemInHand) || !location.isWorldLoaded() || !location.isChunkLoaded()) return;
 
         if (sourceID != null && silktouch
-                && itemInHand.hasItemMeta()
+                && itemInHand != null && itemInHand.hasItemMeta()
                 && itemInHand.getItemMeta().hasEnchant(EnchantmentWrapper.SILK_TOUCH)) {
-            ItemStack baseItem = OraxenItems.getItemById(sourceID).build();
+            var builder = OraxenItems.getItemById(sourceID);
+            if (builder == null) return;
+            ItemStack baseItem = builder.build();
             location.getWorld().dropItemNaturally(BlockHelpers.toCenterBlockLocation(location), baseItem);
         } else dropLoot(loots, location, getFortuneMultiplier(itemInHand), itemInHand);
     }
@@ -184,26 +187,16 @@ public class Drop {
         if (!canDrop(itemInHand) || !location.isWorldLoaded()) return;
         assert location.getWorld() != null;
 
-        if (silktouch && itemInHand.hasItemMeta() && itemInHand.getItemMeta().hasEnchant(EnchantmentWrapper.SILK_TOUCH)) {
-            location.getWorld().dropItemNaturally(BlockHelpers.toCenterBlockLocation(location), baseItem);
+        if (silktouch && itemInHand != null && itemInHand.hasItemMeta() && itemInHand.getItemMeta().hasEnchant(EnchantmentWrapper.SILK_TOUCH)) {
+            location.getWorld().dropItemNaturally(BlockHelpers.toCenterBlockLocation(location), furnitureItem);
         } else {
-            // Drop all the items that aren't the furniture item
-            dropLoot(loots.stream().filter(loot -> {
-                ItemStack lootItem = loot.getItemStack();
-                if (lootItem == null) return false;
-                String lootItemId = OraxenItems.getIdByItem(lootItem);
-                return !lootItem.isSimilar(baseItem) && !sourceID.equals(lootItemId);
-            }).toList(), location, getFortuneMultiplier(itemInHand), itemInHand);
-            // Filter loots down to only the furniture item and drop the item in the actual Furniture to preseve color etc.
-            dropLoot(loots.stream()
-                    .filter(loot -> {
-                        ItemStack lootItem = loot.getItemStack();
-                        if (lootItem == null) return false;
-                        String lootItemId = OraxenItems.getIdByItem(lootItem);
-                        return lootItem.isSimilar(baseItem) || sourceID.equals(lootItemId);
-                    })
-                    .map(loot -> loot.withItem(sourceID, furnitureItem))
-                    .toList(), location, getFortuneMultiplier(itemInHand), itemInHand);
+            int multiplier = getFortuneMultiplier(itemInHand);
+            for (Loot loot : loots) {
+                ItemStack template = loot.resolveTemplate();
+                if (template == null) continue;
+                boolean furniture = sourceID.equals(OraxenItems.getIdByItem(template)) || template.isSimilar(baseItem);
+                loot.withItem(sourceID, furniture ? furnitureItem : template).dropNaturally(location, multiplier, itemInHand);
+            }
         }
     }
 

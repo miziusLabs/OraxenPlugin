@@ -521,7 +521,9 @@ public class ChorusBlockMechanicListener implements Listener {
         if (mechanic == null)
             return;
 
-        ItemStack item = OraxenItems.getItemById(mechanic.getItemID()).build();
+        var builder = OraxenItems.getItemById(mechanic.getItemID());
+        if (builder == null) return;
+        ItemStack item = builder.build();
         for (int i = 0; i <= 8; i++) {
             ItemStack hotbarItem = player.getInventory().getItem(i);
             if (hotbarItem == null)
