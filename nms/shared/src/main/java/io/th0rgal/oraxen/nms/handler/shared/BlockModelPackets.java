@@ -4,6 +4,7 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.chorusblock.ChorusBlockMechanicFactory;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.shaped.ShapedBlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.stringblock.StringBlockMechanicFactory;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
@@ -53,7 +54,10 @@ final class BlockModelPackets {
             BlockState custom = ((CraftBlockData) entry.data()).getState();
             if (custom.getBlock() == state.getBlock()) return entry.variation() < 0 ? state : custom;
         }
-        if (state.is(Blocks.NOTE_BLOCK)) return Blocks.NOTE_BLOCK.defaultBlockState();
+        if (state.is(Blocks.NOTE_BLOCK) && NoteBlockMechanicFactory.isEnabled()) {
+            return ((CraftBlockData) NoteBlockMechanicFactory.vanillaModel(
+                    (org.bukkit.block.data.type.NoteBlock) CraftBlockData.createData(state))).getState();
+        }
         if (state.is(Blocks.TRIPWIRE) && StringBlockMechanicFactory.isEnabled()) {
             return ((CraftBlockData) StringBlockMechanicFactory.vanillaModel(CraftBlockData.createData(state))).getState();
         }

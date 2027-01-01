@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import org.bukkit.Instrument;
 import org.bukkit.Material;
 import org.bukkit.Note;
 import org.bukkit.block.Block;
@@ -73,6 +74,17 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
 
     public static String getInstrumentName(int id) {
         return BlockStateCodec.getNoteBlockInstrumentName(id);
+    }
+
+    public static NoteBlock vanillaModel(NoteBlock data) {
+        if (!BLOCK_PER_VARIATION.containsKey(BlockStateCodec.decodeNoteBlockVariation(data))) return data;
+
+        // Keep the pitch for client-side note particles. Unpowered harp states are always reserved.
+        NoteBlock fallback = (NoteBlock) data.clone();
+        fallback.setInstrument(Instrument.PIANO);
+        if (fallback.isPowered() && BLOCK_PER_VARIATION.containsKey(BlockStateCodec.decodeNoteBlockVariation(fallback)))
+            fallback.setPowered(false);
+        return fallback;
     }
 
     public static JsonObject getModelJson(String modelName) {
