@@ -96,7 +96,9 @@ public final class RecipeIngredients {
         if (input == null) return null;
         if (input instanceof List<?>) throw new IllegalArgumentException("Recipe results cannot be alternatives");
         if (values(input).containsKey("predicates")) throw new IllegalArgumentException("Recipe results cannot have predicates");
-        return ItemReference.parse(input).build();
+        ItemReference reference = ItemReference.parse(input);
+        ItemStack result = reference.build();
+        return reference.oraxenId() == null ? result : ItemUpdater.updateItem(result);
     }
 
     private static RecipeChoice parse(Object input, boolean workbench, java.util.function.Function<String, RecipeChoice> tagResolver) {
