@@ -91,6 +91,21 @@ import java.util.function.Supplier;
 import static io.th0rgal.oraxen.nms.NMSHandler.normalizeComponentKey;
 
 public class NMSHandler implements io.th0rgal.oraxen.nms.NMSHandler {
+    @Override
+    public java.util.BitSet legacyBlockSections(org.bukkit.Chunk chunk) {
+        var level = ((CraftWorld) chunk.getWorld()).getHandle();
+        var loaded = level.getChunkSource().getChunkNow(chunk.getX(), chunk.getZ());
+        if (loaded == null) return null;
+        var sections = loaded.getSections();
+        var candidates = new java.util.BitSet(sections.length);
+        for (int i = 0; i < sections.length; i++) {
+            if (sections[i].maybeHas(state -> state.is(net.minecraft.world.level.block.Blocks.NOTE_BLOCK)
+                    || state.is(net.minecraft.world.level.block.Blocks.TRIPWIRE)
+                    || state.is(net.minecraft.world.level.block.Blocks.CHORUS_PLANT))) candidates.set(i);
+        }
+        return candidates;
+    }
+
 
     private static final String BUKKIT_VALUES = "PublicBukkitValues";
 

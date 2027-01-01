@@ -5,6 +5,10 @@ import io.th0rgal.oraxen.utils.BlockHelpers;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.shaped.ShapedBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.shaped.ShapedBlockMechanicListener;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.shaped.ShapedBlockType;
+import io.th0rgal.oraxen.nms.NMSHandlers;
+import io.th0rgal.oraxen.utils.SchedulerUtil;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -20,6 +24,12 @@ import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.persistence.PersistentDataType;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,10 +38,43 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class PlacedBlockIndex implements Listener {
     private static final NamespacedKey key = NamespacedKey.fromString("oraxen:placed_block");
     private static final NamespacedKey migrated = NamespacedKey.fromString("oraxen:placed_blocks_migrated");
-    private final boolean migrateLegacy;
+    private static final int migrationVersion = 1;
+    private static volatile Set<Integer> legacy;
 
-    public PlacedBlockIndex(boolean migrateLegacy) {
-        this.migrateLegacy = migrateLegacy;
+    public static void initialize(OraxenPlugin plugin, boolean existingInstall) {
+        if (existingInstall && !BlockMechanicFactory.isEnabled()) return;
+        // Freeze the old carrier states before any reload can add new variations.
+        var file = plugin.getDataFolder().toPath().resolve("legacy-blocks-v1.txt");
+        try {
+            if (Files.notExists(file)) {
+                Set<Integer> codes = new HashSet<>();
+                if (existingInstall) {
+                    for (int id = 0; id <= 773; id++)
+                        if (CustomBlockService.getNoteBlock(id) != null) codes.add(encode(Material.NOTE_BLOCK, id));
+                    for (int id = 1; id <= BlockStateCodec.MAX_TRIPWIRE_VARIATION; id++)
+                        if (CustomBlockService.getStringBlock(id) != null) codes.add(encode(Material.TRIPWIRE, id));
+                    for (int id = 1; id <= BlockStateCodec.MAX_CHORUS_VARIATION; id++)
+                        if (CustomBlockService.getChorusBlock(id) != null) codes.add(encode(Material.CHORUS_PLANT, id));
+                }
+                var temp = Files.createTempFile(file.getParent(), "legacy-blocks", ".tmp");
+                Files.write(temp, codes.stream().sorted().map(String::valueOf).toList());
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE);
+            }
+            legacy = Set.copyOf(Files.readAllLines(file).stream().map(Integer::parseInt).toList());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot initialize legacy block migration", e);
+        }
+        if (!BlockMechanicFactory.isEnabled()) return;
+        for (var world : Bukkit.getWorlds()) {
+            for (var chunk : world.getLoadedChunks()) {
+                var location = new Location(world, chunk.getX() << 4, 0, chunk.getZ() << 4);
+                Runnable task = () -> {
+                    if (chunk.isLoaded()) restore(chunk, false);
+                };
+                if (Bukkit.isOwnedByCurrentRegion(location)) task.run();
+                else SchedulerUtil.runAtLocation(location, task);
+            }
+        }
     }
 
     private record ChunkKey(UUID world, int x, int z) {}
@@ -128,35 +171,43 @@ public final class PlacedBlockIndex implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void load(ChunkLoadEvent event) {
-        Chunk chunk = event.getChunk();
-        load(chunk);
-        if (!migrateLegacy || chunk.getPersistentDataContainer().has(migrated, PersistentDataType.BYTE)) return;
-        if (!event.isNewChunk()) migrate(chunk);
-        chunk.getPersistentDataContainer().set(migrated, PersistentDataType.BYTE, (byte) 1);
+        restore(event.getChunk(), event.isNewChunk());
     }
 
-    // Old worlds only stored a carrier state. An administrator must opt in because a matching
-    // vanilla block cannot be distinguished from an old placement.
+    private static void restore(Chunk chunk, boolean generated) {
+        load(chunk);
+        if (legacy == null || legacy.isEmpty()) return;
+        var data = chunk.getPersistentDataContainer();
+        // Earlier preview builds wrote a byte after scanning the chunk.
+        int version = data.has(migrated, PersistentDataType.BYTE) ? 1
+                : data.getOrDefault(migrated, PersistentDataType.INTEGER, 0);
+        if (version >= migrationVersion) return;
+        if (!generated) migrate(chunk);
+        data.set(migrated, PersistentDataType.INTEGER, migrationVersion);
+    }
+
     private static void migrate(Chunk chunk) {
-        var snapshot = chunk.getChunkSnapshot(false, false, false);
+        var sections = NMSHandlers.getHandler().legacyBlockSections(chunk);
+        if (sections != null && sections.isEmpty()) return;
+        var snapshot = sections == null ? chunk.getChunkSnapshot(false, false, false) : null;
         int min = chunk.getWorld().getMinHeight();
         for (int base = min; base < chunk.getWorld().getMaxHeight(); base += 16) {
-            if (snapshot.isSectionEmpty((base - min) >> 4)) continue;
+            int section = (base - min) >> 4;
+            if (sections == null ? snapshot.isSectionEmpty(section) : !sections.get(section)) continue;
             for (int i = 0; i < 4096; i++) {
                 int x = i & 15, z = (i >> 4) & 15, y = base + (i >> 8);
-                Material type = snapshot.getBlockType(x, y, z);
+                Material type = snapshot == null ? chunk.getBlock(x, y, z).getType() : snapshot.getBlockType(x, y, z);
                 if (type != Material.NOTE_BLOCK && type != Material.TRIPWIRE && type != Material.CHORUS_PLANT) continue;
                 Block block = chunk.getBlock(x, y, z);
                 if (model(block) != null) continue;
-                BlockData data = snapshot.getBlockData(x, y, z);
-                if (CustomBlockService.getCustomBlockMechanic(data) == null) continue;
+                BlockData data = block.getBlockData();
                 int id = switch (type) {
                     case NOTE_BLOCK -> BlockStateCodec.decodeNoteBlockVariation((NoteBlock) data);
                     case TRIPWIRE -> BlockStateCodec.decodeTripwireVariation((Tripwire) data);
                     case CHORUS_PLANT -> BlockStateCodec.decodeChorusVariation((MultipleFacing) data);
                     default -> throw new IllegalStateException();
                 };
-                if (type != Material.NOTE_BLOCK || id <= 773) mark(block, type, id);
+                if (legacy.contains(encode(type, id))) mark(block, type, id);
             }
         }
     }

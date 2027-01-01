@@ -24,6 +24,11 @@ import java.util.Set;
 import java.util.UUID;
 
 public interface NMSHandler {
+    /** Null requests the Bukkit snapshot fallback. */
+    default java.util.BitSet legacyBlockSections(org.bukkit.Chunk chunk) {
+        return null;
+    }
+
 
     default boolean supportsNativePacketHandling() {
         return false;

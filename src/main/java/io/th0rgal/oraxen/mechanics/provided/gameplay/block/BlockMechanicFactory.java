@@ -43,7 +43,7 @@ public class BlockMechanicFactory extends MechanicFactory {
         chorusBlockFactory = new ChorusBlockMechanicFactory(section, true);
         shapedBlockFactory = new ShapedBlockMechanicFactory(section, true);
         MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new BlockMechanicListener(),
-                new PlacedBlockIndex(section.getBoolean("migrate-legacy-blocks", false)));
+                new PlacedBlockIndex());
         instance = this;
     }
 

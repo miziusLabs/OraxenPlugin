@@ -20,6 +20,7 @@ import io.th0rgal.oraxen.items.GlowingItemListener;
 import io.th0rgal.oraxen.items.InvulnerableItemListener;
 import io.th0rgal.oraxen.items.ItemUpdater;
 import io.th0rgal.oraxen.mechanics.MechanicsManager;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.CustomBlockPickItemListener;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureFactory;
 import io.th0rgal.oraxen.nms.NMSHandlers;
@@ -109,6 +110,7 @@ public class OraxenPlugin extends JavaPlugin {
             return;
         }
 
+        boolean existingInstall = new java.io.File(getDataFolder(), "settings.yml").isFile();
         clickActionManager = new ClickActionManager(this);
         reloadConfigs();
         AntiGriefLib.setDebug(Settings.DEBUG.toBool());
@@ -153,6 +155,7 @@ public class OraxenPlugin extends JavaPlugin {
         if (!VersionUtil.atOrAbove("1.21.6"))
             CustomJukeboxSongRegistry.reload(soundManager.getJukeboxSounds());
         OraxenItems.loadItems();
+        PlacedBlockIndex.initialize(this, existingInstall);
         fontManager.registerEvents();
         fontManager.verifyRequired(); // Verify the required glyph is there
         hudManager.registerEvents();
