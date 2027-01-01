@@ -22,6 +22,8 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.world.GenericGameEvent;
 
+import static io.th0rgal.oraxen.utils.blocksounds.BlockSounds.*;
+
 public class NoteBlockSoundListener implements Listener {
     private final Map<UUID, SchedulerUtil.ScheduledTask> hits = new ConcurrentHashMap<>();
 
@@ -37,16 +39,19 @@ public class NoteBlockSoundListener implements Listener {
         if (mechanic == null) return;
         if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
             mechanic = mechanic.getDirectional().getParentMechanic();
-        if (mechanic == null || !mechanic.hasBlockSounds()) return;
+        if (mechanic == null) return;
         var sounds = mechanic.getBlockSounds();
-        if (!sounds.hasHitSound()) return;
+        boolean custom = sounds != null && sounds.hasHitSound();
+        String sound = custom ? sounds.getHitSound() : replacement("block.wood.hit");
+        if (sound == null) return;
 
         var task = SchedulerUtil.runForEntityTimer(player, 1L, 4L, () -> {
             if (!block.equals(player.getTargetBlockExact(8)) || !OraxenBlocks.isOraxenNoteBlock(block)) {
                 stopHits(id);
                 return;
             }
-            BlockHelpers.playCustomBlockSound(block.getLocation(), sounds.getHitSound(), sounds.getHitVolume(), sounds.getHitPitch());
+            BlockHelpers.playCustomBlockSound(block.getLocation(), sound,
+                    custom ? sounds.getHitVolume() : VANILLA_HIT_VOLUME, custom ? sounds.getHitPitch() : VANILLA_HIT_PITCH);
         }, () -> hits.remove(id));
         if (task != null) hits.put(id, task);
     }
@@ -93,23 +98,23 @@ public class NoteBlockSoundListener implements Listener {
         if (mechanic != null && mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
             mechanic = mechanic.getDirectional().getParentMechanic();
 
-        if (mechanic == null || !mechanic.hasBlockSounds()) return;
+        if (mechanic == null) return;
         String sound;
         float volume;
         float pitch;
         if (gameEvent == GameEvent.STEP) {
-            if (!mechanic.getBlockSounds().hasStepSound()) return;
-            sound = mechanic.getBlockSounds().getStepSound();
-            volume = mechanic.getBlockSounds().getStepVolume();
-            pitch = mechanic.getBlockSounds().getStepPitch();
+            boolean custom = mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasStepSound();
+            sound = custom ? mechanic.getBlockSounds().getStepSound() : replacement("block.wood.step");
+            volume = custom ? mechanic.getBlockSounds().getStepVolume() : VANILLA_STEP_VOLUME;
+            pitch = custom ? mechanic.getBlockSounds().getStepPitch() : VANILLA_STEP_PITCH;
         } else if (gameEvent == GameEvent.HIT_GROUND) {
-            if (!mechanic.getBlockSounds().hasFallSound()) return;
-            sound = mechanic.getBlockSounds().getFallSound();
-            volume = mechanic.getBlockSounds().getFallVolume();
-            pitch = mechanic.getBlockSounds().getFallPitch();
+            boolean custom = mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasFallSound();
+            sound = custom ? mechanic.getBlockSounds().getFallSound() : replacement("block.wood.fall");
+            volume = custom ? mechanic.getBlockSounds().getFallVolume() : VANILLA_FALL_VOLUME;
+            pitch = custom ? mechanic.getBlockSounds().getFallPitch() : VANILLA_FALL_PITCH;
         } else return;
 
-        BlockHelpers.playCustomBlockSound(entityLoc, sound, SoundCategory.PLAYERS, volume, pitch);
+        if (sound != null) BlockHelpers.playCustomBlockSound(entityLoc, sound, SoundCategory.PLAYERS, volume, pitch);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -118,9 +123,12 @@ public class NoteBlockSoundListener implements Listener {
         NoteBlockMechanic mechanic = event.getMechanic();
         if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
             mechanic = mechanic.getDirectional().getParentMechanic();
-        if (mechanic == null || !mechanic.hasBlockSounds()) return;
+        if (mechanic == null) return;
 
-        BlockAudioEngine.playPlaceSound(event.getBlock().getLocation(), mechanic.getBlockSounds());
+        if (mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasPlaceSound())
+            BlockAudioEngine.playPlaceSound(event.getBlock().getLocation(), mechanic.getBlockSounds());
+        else if (replacement("block.wood.place") != null)
+            BlockHelpers.playCustomBlockSound(event.getBlock().getLocation(), VANILLA_WOOD_PLACE, VANILLA_PLACE_VOLUME, VANILLA_PLACE_PITCH);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -129,8 +137,11 @@ public class NoteBlockSoundListener implements Listener {
         NoteBlockMechanic mechanic = event.getMechanic();
         if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
             mechanic = mechanic.getDirectional().getParentMechanic();
-        if (mechanic == null || !mechanic.hasBlockSounds()) return;
+        if (mechanic == null) return;
 
-        BlockAudioEngine.playBreakSound(event.getBlock().getLocation(), mechanic.getBlockSounds());
+        if (mechanic.hasBlockSounds() && mechanic.getBlockSounds().hasBreakSound())
+            BlockAudioEngine.playBreakSound(event.getBlock().getLocation(), mechanic.getBlockSounds());
+        else if (replacement("block.wood.break") != null)
+            BlockHelpers.playCustomBlockSound(event.getBlock().getLocation(), VANILLA_WOOD_BREAK, VANILLA_BREAK_VOLUME, VANILLA_BREAK_PITCH);
     }
 }

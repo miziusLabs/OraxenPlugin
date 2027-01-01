@@ -1,6 +1,10 @@
 package io.th0rgal.oraxen.nms.handler.shared;
 
 import io.netty.channel.Channel;
+import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
+import net.minecraft.core.Holder;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.sounds.SoundSource;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockMechanicFactory;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
@@ -178,6 +182,15 @@ final class PacketHandler {
 
     private Object transform(Object packet, RecipeBookDisplays recipeBook, ServerPlayer receiver) {
         try {
+            if (packet instanceof ClientboundSoundPacket sound) {
+                String path = NmsAccessors.vanillaSoundPath(sound.getSound().value());
+                String alias = BlockSounds.replacement(path);
+                // Movement listeners supply the sound for the block under the entity.
+                if (alias == null || (sound.getSource() != SoundSource.BLOCKS &&
+                        (path.endsWith(".step") || path.endsWith(".fall")))) return sound;
+                return new ClientboundSoundPacket(Holder.direct(NmsAccessors.createSoundEvent(alias)), sound.getSource(),
+                        sound.getX(), sound.getY(), sound.getZ(), sound.getVolume(), sound.getPitch(), sound.getSeed());
+            }
             if (packet instanceof ClientboundBundlePacket bundle) return transformBundle(bundle, recipeBook, receiver);
             if (packet instanceof ClientboundUpdateAttributesPacket attributes && receiver != null
                     && attributes.getEntityId() == receiver.getId()

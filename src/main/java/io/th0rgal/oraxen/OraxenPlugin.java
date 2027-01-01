@@ -48,6 +48,7 @@ import io.th0rgal.oraxen.utils.customarmor.CustomArmorListener;
 import io.th0rgal.oraxen.utils.inventories.InvManager;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
+import io.th0rgal.oraxen.utils.blocksounds.VanillaBlockSoundListener;
 import org.bukkit.Bukkit;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -118,6 +119,7 @@ public class OraxenPlugin extends JavaPlugin {
 
         initializePacketAdapter();
 
+        Bukkit.getPluginManager().registerEvents(new VanillaBlockSoundListener(), this);
         Bukkit.getPluginManager().registerEvents(new CustomArmorListener(), this);
         Bukkit.getPluginManager().registerEvents(new BlockDataListener(this), this);
         // BreakerSystem cancels BlockDamageEvent for the blocks it manages (furniture barriers,

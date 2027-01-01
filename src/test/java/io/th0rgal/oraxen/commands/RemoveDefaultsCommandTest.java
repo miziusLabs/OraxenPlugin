@@ -150,9 +150,11 @@ class RemoveDefaultsCommandTest {
                 .removeBundledSoundEntries(sounds, bundledSounds, soundsFile, failedFiles);
 
         assertTrue(result.ready());
-        assertEquals(2, result.removedEntries());
-        assertEquals(Set.of("minecraft:custom_step", "minecraft:custom"), result.retainedSoundFiles());
+        assertEquals(1, result.removedEntries());
+        assertEquals(Set.of("minecraft:step/wood1", "minecraft:step/wood2", "minecraft:custom_step", "minecraft:custom"), result.retainedSoundFiles());
         assertEquals(List.of(
+                Map.of("id", "required.wood.hit", "subtitle", "subtitles.block.generic.hit",
+                        "sounds", List.of("step/wood1", "step/wood2")),
                 Map.of("id", "block.wood.step", "replace", true, "sound", "custom_step.ogg"),
                 Map.of("id", "example:custom", "sound", "custom.ogg")), sounds.getMapList("sounds"));
         assertTrue(sounds.getBoolean("settings.automatically_generate"));
