@@ -61,7 +61,7 @@ public class CustomBlockMiningListener implements Listener {
 
             @Override
             public void run() {
-                if (mining.contains(player.getUniqueId())) {
+                if (mining.contains(player.getUniqueId()) || ClientSideBlockBreakSuppressor.isSuppressed(player.getEntityId())) {
                     previous = 1.0D;
                     return;
                 }
@@ -146,6 +146,7 @@ public class CustomBlockMiningListener implements Listener {
 
     @EventHandler
     public void onDisconnect(final PlayerQuitEvent event) {
+        ClientSideBlockBreakSuppressor.forget(event.getPlayer());
         clear(event.getPlayer());
     }
 
