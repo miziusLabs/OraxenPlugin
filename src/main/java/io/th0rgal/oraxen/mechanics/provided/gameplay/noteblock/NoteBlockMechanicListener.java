@@ -187,25 +187,21 @@ public class NoteBlockMechanicListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlaceAgainstNoteBlock(PlayerInteractEvent event) {
         Block block = event.getClickedBlock();
-        Player player = event.getPlayer();
-        ItemStack item = event.getItem();
-        EquipmentSlot hand = event.getHand();
-        BlockFace blockFace = event.getBlockFace();
-
-        if (hand == null || event.getAction() != Action.RIGHT_CLICK_BLOCK || block == null || block.getType() != Material.NOTE_BLOCK) return;
-        if (!player.isSneaking() && BlockHelpers.isInteractable(block)) return;
-        if (event.useInteractedBlock() == Event.Result.DENY || !OraxenBlocks.isOraxenNoteBlock(block)) return;
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || block == null || !OraxenBlocks.isOraxenNoteBlock(block)) return;
 
         event.setUseInteractedBlock(Event.Result.DENY);
-        if (OraxenBlocks.isOraxenNoteBlock(item)) return;
-        if (item == null) return;
+        if (event.useItemInHand() == Event.Result.DENY) return;
+        event.setUseItemInHand(Event.Result.DENY);
+        ItemStack item = event.getItem();
+        if (item == null || event.getHand() == null || OraxenBlocks.isOraxenNoteBlock(item)) return;
 
+        Player player = event.getPlayer();
+        BlockFace face = event.getBlockFace();
         Material type = item.getType();
-        if (type == Material.AIR) return;
-
-        BlockData newData = type.isBlock() ? type.createBlockData() : null;
-        makePlayerPlaceBlock(player, event.getHand(), item, block, blockFace, newData);
-        finishAdjacentBlockChange(player, block.getRelative(blockFace), block.getLocation());
+        if (type.isBlock() && !AntiGriefLib.canBuild(player, block.getRelative(face).getLocation())) return;
+        if (!NMSHandlers.getHandler().useBlockItem(player, event.getHand(), block, face))
+            makePlayerPlaceBlock(player, event.getHand(), item, block, face, type.isBlock() ? type.createBlockData() : null);
+        finishAdjacentBlockChange(player, block.getRelative(face), block.getLocation());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -495,7 +491,7 @@ public class NoteBlockMechanicListener implements Listener {
             }
 
             if (player.getGameMode() != GameMode.CREATIVE) item.setAmount(item.getAmount() - 1);
-            Utils.swingHand(player, hand);
+            if (againstMechanic == null || player.isSneaking()) Utils.swingHand(player, hand);
             targetOraxen.runPlaceEvents(player);
         } else {
             target.setBlockData(oldData);

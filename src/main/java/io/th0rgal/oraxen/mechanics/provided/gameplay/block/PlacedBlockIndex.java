@@ -52,6 +52,19 @@ public final class PlacedBlockIndex implements Listener {
         return entries == null ? null : entries.get(position(x, y, z));
     }
 
+    public static boolean hasNearbyBlocks(org.bukkit.Location location, int reach) {
+        if (loaded.isEmpty()) return false;
+        UUID world = location.getWorld().getUID();
+        int x = location.getBlockX(), z = location.getBlockZ();
+        for (int cx = (x - reach) >> 4; cx <= (x + reach) >> 4; cx++) {
+            for (int cz = (z - reach) >> 4; cz <= (z + reach) >> 4; cz++) {
+                var entries = loaded.get(new ChunkKey(world, cx, cz));
+                if (entries != null && !entries.isEmpty()) return true;
+            }
+        }
+        return false;
+    }
+
     public static Model model(Block block) {
         if (loaded.isEmpty()) return null;
         Model model = model(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ());

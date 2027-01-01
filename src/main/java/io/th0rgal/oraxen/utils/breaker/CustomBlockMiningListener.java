@@ -1,11 +1,17 @@
 package io.th0rgal.oraxen.utils.breaker;
 
 import io.th0rgal.oraxen.api.OraxenBlocks;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.chorusblock.ChorusBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.shaped.ShapedBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.stringblock.StringBlockMechanic;
+import io.th0rgal.oraxen.nms.NMSHandler;
+import io.th0rgal.oraxen.nms.NMSHandlers;
+import io.th0rgal.oraxen.utils.SchedulerUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
+import io.th0rgal.oraxen.utils.wrappers.AttributeWrapper;
+
 import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -19,10 +25,15 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDamageAbortEvent;
 import org.bukkit.event.block.BlockDamageEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class CustomBlockMiningListener implements Listener {
 
@@ -36,6 +47,50 @@ public class CustomBlockMiningListener implements Listener {
     private static final double EXPECTED_NOTE_BLOCK_HARDNESS = 0.8D;
     private static final double FULL_BLOCK_MINING_COST = computeFullBlockMiningCost();
     private final BreakSpeedModifier breakSpeedModifier = new BreakSpeedModifier(BREAK_SPEED_KEY);
+
+    private final Set<UUID> mining = ConcurrentHashMap.newKeySet();
+
+    // The client predicts the first crack before BlockDamageEvent reaches the server.
+    // Preview only on the client so looking at a block never modifies server mining calculations.
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        if (NMSHandlers.getHandler() instanceof NMSHandler.EmptyNMSHandler) return;
+        Player player = event.getPlayer();
+        SchedulerUtil.runForEntityTimer(player, 1, 1, new Runnable() {
+            private double previous = 1.0D;
+
+            @Override
+            public void run() {
+                if (mining.contains(player.getUniqueId())) {
+                    previous = 1.0D;
+                    return;
+                }
+                double speed = targetSpeed(player);
+                if (speed == previous) return;
+                previous = speed;
+                NMSHandlers.getHandler().previewMiningSpeed(player, speed);
+            }
+        }, null);
+    }
+
+    private static double targetSpeed(Player player) {
+        if (player.getGameMode() != GameMode.SURVIVAL && player.getGameMode() != GameMode.ADVENTURE) return 1.0D;
+        var range = player.getAttribute(AttributeWrapper.BLOCK_INTERACTION_RANGE);
+        int reach = range == null ? 5 : Math.min(64, (int) Math.ceil(range.getValue()));
+        if (reach <= 0 || !PlacedBlockIndex.hasNearbyBlocks(player.getLocation(), reach)) return 1.0D;
+        Block target = player.getTargetBlockExact(reach);
+        if (target == null || PlacedBlockIndex.model(target) == null) return 1.0D;
+        MiningProfile profile = getMiningProfile(target, player.getInventory().getItemInMainHand());
+        if (profile == null || profile.hardness() <= 0) return 1.0D;
+        if (target.getType() == Material.NOTE_BLOCK && ClientSideBlockBreakSuppressor.isSupported()
+                && BreakerSystem.hasCustomVerticalNoteBlockNeighbor(target)) return 0.0D;
+        return breakSpeedMultiplier(player, profile);
+    }
+
+    private void clear(Player player) {
+        mining.remove(player.getUniqueId());
+        breakSpeedModifier.clear(player);
+    }
 
     private static double computeFullBlockMiningCost() {
         double noteBlockHardness = Material.NOTE_BLOCK.getHardness();
@@ -64,43 +119,44 @@ public class CustomBlockMiningListener implements Listener {
         final ItemStack tool = player.getInventory().getItemInMainHand();
         final MiningProfile miningProfile = getMiningProfile(block, tool);
         if (miningProfile == null) {
-            breakSpeedModifier.clear(player);
+            clear(player);
             return;
         }
 
         final double hardness = miningProfile.hardness();
         if (hardness <= 0.0D) {
-            breakSpeedModifier.clear(player);
+            clear(player);
             event.setInstaBreak(true);
             return;
         }
 
-        breakSpeedModifier.apply(player, breakSpeedMultiplier(player, miningProfile));
+        if (breakSpeedModifier.apply(player, breakSpeedMultiplier(player, miningProfile)))
+            mining.add(player.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onDamageAbort(final BlockDamageAbortEvent event) {
-        breakSpeedModifier.clear(event.getPlayer());
+        clear(event.getPlayer());
     }
 
     @EventHandler
     public void onBlockBreak(final BlockBreakEvent event) {
-        breakSpeedModifier.clear(event.getPlayer());
+        clear(event.getPlayer());
     }
 
     @EventHandler
     public void onDisconnect(final PlayerQuitEvent event) {
-        breakSpeedModifier.clear(event.getPlayer());
+        clear(event.getPlayer());
     }
 
     @EventHandler
     public void onSwapHand(final PlayerSwapHandItemsEvent event) {
-        breakSpeedModifier.clear(event.getPlayer());
+        clear(event.getPlayer());
     }
 
     @EventHandler
     public void onDropHand(final PlayerDropItemEvent event) {
-        breakSpeedModifier.clear(event.getPlayer());
+        clear(event.getPlayer());
     }
 
     @Nullable

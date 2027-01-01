@@ -733,6 +733,32 @@ public class NMSHandler implements io.th0rgal.oraxen.nms.NMSHandler {
     }
 
     @Override
+    public boolean useBlockItem(Player player, EquipmentSlot slot, Block against, org.bukkit.block.BlockFace face) {
+        ServerPlayer handle = ((CraftPlayer) player).getHandle();
+        InteractionHand hand = slot == EquipmentSlot.HAND ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+        var stack = handle.getItemInHand(hand);
+        if (!(stack.getItem() instanceof BlockItem)) return false;
+        var hit = getPlayerPOVHitResult(((Entity) handle).level(), handle, ClipContext.Fluid.NONE);
+        if (!hit.getBlockPos().equals(new BlockPos(against.getX(), against.getY(), against.getZ()))
+                || !hit.getDirection().name().equals(face.name())) return false;
+        int count = stack.getCount();
+        stack.useOn(new UseOnContext(handle, hand, hit));
+        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE) stack.setCount(count);
+        return true;
+    }
+
+    @Override
+    public void previewMiningSpeed(Player player, double multiplier) {
+        ServerPlayer handle = ((CraftPlayer) player).getHandle();
+        var speed = handle.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.BLOCK_BREAK_SPEED);
+        if (speed == null) return;
+        var preview = new net.minecraft.world.entity.ai.attributes.AttributeInstance(speed.getAttribute(), ignored -> {});
+        preview.setBaseValue(speed.getValue() * multiplier);
+        handle.connection.send(new ClientboundUpdateAttributesPacket(handle.getId(), List.of(
+                multiplier == 1.0D ? speed : preview)));
+    }
+
+    @Override
     public void sendMountPacket(Player viewer, int vehicleId, int... passengerIds) {
         ServerPlayer serverPlayer = ((CraftPlayer) viewer).getHandle();
         Connection connection = serverPlayer.connection.connection;

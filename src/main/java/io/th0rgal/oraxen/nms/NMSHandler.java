@@ -136,6 +136,12 @@ public interface NMSHandler {
                                          int backgroundArgb, byte textOpacity, byte flags) {
     }
 
+    default boolean useBlockItem(Player player, EquipmentSlot slot, Block against, BlockFace face) {
+        return false;
+    }
+
+    default void previewMiningSpeed(Player player, double multiplier) {}
+
     /**
      * Send mount/ride packet (make entity ride another)
      */
