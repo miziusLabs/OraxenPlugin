@@ -14,16 +14,6 @@ sounds:
       comparator_output: 12
       range: 8
 
-  - id: block.wood.step # Required for custom sounds
-    replace: true
-  - id: block.wood.place
-    replace: true
-  - id: block.wood.break
-    replace: true
-  - id: block.wood.fall
-    replace: true
-  - id: block.wood.hit
-    replace: true
   - id: required.wood.hit # Required for custom sounds
     subtitle: "subtitles.block.generic.hit"
     sounds:
@@ -65,16 +55,6 @@ sounds:
       - step/wood5
       - step/wood6
 
-  - id: block.stone.step # Required for custom furniture sounds
-    replace: true
-  - id: block.stone.place
-    replace: true
-  - id: block.stone.break
-    replace: true
-  - id: block.stone.fall
-    replace: true
-  - id: block.stone.hit
-    replace: true
   - id: required.stone.hit # Required for custom furniture sounds
     subtitle: "subtitles.block.generic.hit"
     sounds:

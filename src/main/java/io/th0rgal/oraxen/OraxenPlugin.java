@@ -20,6 +20,7 @@ import io.th0rgal.oraxen.items.GlowingItemListener;
 import io.th0rgal.oraxen.items.InvulnerableItemListener;
 import io.th0rgal.oraxen.items.ItemUpdater;
 import io.th0rgal.oraxen.mechanics.MechanicsManager;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.CustomBlockPickItemListener;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureFactory;
 import io.th0rgal.oraxen.nms.NMSHandlers;
@@ -47,6 +48,7 @@ import io.th0rgal.oraxen.utils.customarmor.CustomArmorListener;
 import io.th0rgal.oraxen.utils.inventories.InvManager;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
+import io.th0rgal.oraxen.utils.blocksounds.VanillaBlockSoundListener;
 import org.bukkit.Bukkit;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -109,6 +111,7 @@ public class OraxenPlugin extends JavaPlugin {
             return;
         }
 
+        boolean existingInstall = new java.io.File(getDataFolder(), "settings.yml").isFile();
         clickActionManager = new ClickActionManager(this);
         reloadConfigs();
         AntiGriefLib.setDebug(Settings.DEBUG.toBool());
@@ -116,6 +119,7 @@ public class OraxenPlugin extends JavaPlugin {
 
         initializePacketAdapter();
 
+        Bukkit.getPluginManager().registerEvents(new VanillaBlockSoundListener(), this);
         Bukkit.getPluginManager().registerEvents(new CustomArmorListener(), this);
         Bukkit.getPluginManager().registerEvents(new BlockDataListener(this), this);
         // BreakerSystem cancels BlockDamageEvent for the blocks it manages (furniture barriers,
@@ -138,9 +142,9 @@ public class OraxenPlugin extends JavaPlugin {
             reloadCustomPaintings();
 
         // Auto-update Paper config for block updates (noteblock, tripwire, chorus)
-        var updatedSettings = PaperConfigUpdater.ensureAllBlockUpdatesDisabled();
+        var updatedSettings = PaperConfigUpdater.configureBlockUpdates();
         if (!updatedSettings.isEmpty()) {
-            Logs.logSuccess("The paper-global.yml settings <blue>" + String.join(", ", updatedSettings) + "</blue> were enabled automatically. A restart is required.");
+            Logs.logSuccess("The paper-global.yml settings <blue>" + String.join(", ", updatedSettings) + "</blue> were updated automatically. A restart is required.");
         }
 
         resourcePack = new ResourcePack();
@@ -153,6 +157,7 @@ public class OraxenPlugin extends JavaPlugin {
         if (!VersionUtil.atOrAbove("1.21.6"))
             CustomJukeboxSongRegistry.reload(soundManager.getJukeboxSounds());
         OraxenItems.loadItems();
+        PlacedBlockIndex.initialize(this, existingInstall);
         fontManager.registerEvents();
         fontManager.verifyRequired(); // Verify the required glyph is there
         hudManager.registerEvents();

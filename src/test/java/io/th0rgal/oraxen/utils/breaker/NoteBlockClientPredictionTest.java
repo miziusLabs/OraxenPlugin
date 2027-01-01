@@ -127,7 +127,7 @@ class NoteBlockClientPredictionTest {
         final Player player = mock(Player.class);
         final ArgumentCaptor<PotionEffect> effects = ArgumentCaptor.forClass(PotionEffect.class);
 
-        ClientSideBlockBreakSuppressor.suppress(player);
+        ClientSideBlockBreakSuppressor.suppressLegacy(player);
 
         verify(player, org.mockito.Mockito.times(2)).sendPotionEffectChange(org.mockito.ArgumentMatchers.eq(player), effects.capture());
         final List<PotionEffectType> effectTypes = effects.getAllValues().stream().map(PotionEffect::getType).toList();
@@ -144,7 +144,7 @@ class NoteBlockClientPredictionTest {
         when(player.getPotionEffect(argThat(type -> type.getKey().getKey().equals("mining_fatigue"))))
                 .thenReturn(realEffect);
 
-        ClientSideBlockBreakSuppressor.restore(player);
+        ClientSideBlockBreakSuppressor.restoreLegacy(player);
 
         verify(player).sendPotionEffectChangeRemove(org.mockito.ArgumentMatchers.eq(player),
                 argThat(type -> type.getKey().getKey().equals("mining_fatigue")));

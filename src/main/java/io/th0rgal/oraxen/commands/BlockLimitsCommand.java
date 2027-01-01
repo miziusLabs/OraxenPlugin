@@ -63,7 +63,6 @@ public class BlockLimitsCommand {
     private static List<Usage> usages() {
         boolean enabled = MechanicsManager.isMechanicEnabled("block");
         List<Usage> usages = new ArrayList<>();
-        // Note blocks accept variation IDs 0 through 773, inclusive.
         usages.add(new Usage("note", "Note blocks", NoteBlockMechanicFactory.MAX_BLOCK_VARIATION + 1, enabled ? countSlots(
                 NoteBlockMechanicFactory.BLOCK_PER_VARIATION, NoteBlockMechanicFactory.getInstance(), 0,
                 NoteBlockMechanicFactory.MAX_BLOCK_VARIATION) : 0));

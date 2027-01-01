@@ -2,14 +2,19 @@ package io.th0rgal.oraxen.mechanics.provided.gameplay.stringblock;
 
 import io.papermc.paper.event.entity.EntityInsideBlockEvent;
 import io.th0rgal.oraxen.api.OraxenBlocks;
-import io.th0rgal.oraxen.api.OraxenFurniture;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.api.events.stringblock.OraxenStringBlockInteractEvent;
 import io.th0rgal.oraxen.api.events.stringblock.OraxenStringBlockPlaceEvent;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.limitedplacing.LimitedPlacing;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
-import io.th0rgal.oraxen.utils.*;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
+import io.th0rgal.oraxen.utils.*;
+import io.th0rgal.oraxen.utils.breaker.BreakerSystem;
+import io.th0rgal.oraxen.utils.breaker.HardnessModifier;
+import java.util.List;
+import java.util.Objects;
+import java.util.Random;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -31,13 +36,6 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.util.RayTraceResult;
-
-import io.th0rgal.oraxen.utils.breaker.BreakerSystem;
-import io.th0rgal.oraxen.utils.breaker.HardnessModifier;
-
-import java.util.List;
-import java.util.Objects;
-import java.util.Random;
 
 public class StringBlockMechanicListener implements Listener {
 
@@ -71,42 +69,19 @@ public class StringBlockMechanicListener implements Listener {
         };
     }
 
-
     public static class StringBlockMechanicPaperListener implements Listener {
-        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onEnteringTripwire(EntityInsideBlockEvent event) {
-            if (event.getBlock().getType() == Material.TRIPWIRE)
+            if (OraxenBlocks.isOraxenStringBlock(event.getBlock()))
                 event.setCancelled(true);
         }
     }
 
     public static class StringBlockMechanicPhysicsListener implements Listener {
 
-        @EventHandler(priority = EventPriority.MONITOR)
-        public void tripwireEvent(BlockPhysicsEvent event) {
-            Block block = event.getBlock();
-            if (event.getChangedType() != Material.TRIPWIRE)
-                return;
-            if (event.getSourceBlock() == event.getBlock())
-                return;
-
-            // If this is a custom StringBlock, cancel the event to prevent any changes
-            if (OraxenBlocks.isOraxenStringBlock(block)) {
-                event.setCancelled(true);
-                return;
-            }
-
-            // Only handle vanilla tripwire updates
-            for (BlockFace f : BlockFace.values()) {
-                if (!f.isCartesian() || f.getModY() != 0 || f == BlockFace.SELF)
-                    continue; // Only take N/S/W/E
-                final Block changed = block.getRelative(f);
-                if (changed.getType() != Material.TRIPWIRE || OraxenBlocks.isOraxenStringBlock(changed))
-                    continue;
-
-                final BlockData data = changed.getBlockData().clone();
-                SchedulerUtil.runAtLocationLater(changed.getLocation(), 1L, () -> changed.setBlockData(data, false));
-            }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onPhysics(BlockPhysicsEvent event) {
+            if (OraxenBlocks.isOraxenStringBlock(event.getBlock())) event.setCancelled(true);
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -129,6 +104,7 @@ public class StringBlockMechanicListener implements Listener {
                 if (mechanic == null)
                     continue;
 
+                PlacedBlockIndex.remove(block);
                 block.setType(Material.AIR, false);
 
                 if (mechanic.hasLight())
@@ -137,31 +113,6 @@ public class StringBlockMechanicListener implements Listener {
             }
         }
 
-        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-        public void onBreak(BlockBreakEvent event) {
-            final Block block = event.getBlock();
-            final Block blockAbove = block.getRelative(BlockFace.UP);
-            final Player player = event.getPlayer();
-
-            for (BlockFace face : BlockFace.values()) {
-                if (face == BlockFace.SELF && !face.isCartesian())
-                    continue;
-                if (block.getType() == Material.TRIPWIRE || block.getType() == Material.NOTE_BLOCK)
-                    break;
-                if (block.getType() == Material.BARRIER && OraxenFurniture.isFurniture(block))
-                    break;
-                if (block.getRelative(face).getType() == Material.TRIPWIRE) {
-                    if (player.getGameMode() != GameMode.CREATIVE)
-                        block.breakNaturally(player.getInventory().getItemInMainHand(), true);
-                    else
-                        block.setType(Material.AIR);
-                    if (BlockHelpers.isReplaceable(blockAbove.getType()))
-                        blockAbove.breakNaturally(true);
-                    SchedulerUtil.runAtLocationLater(block.getLocation(), 1L,
-                            () -> fixClientsideUpdate(block.getLocation()));
-                }
-            }
-        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -215,7 +166,8 @@ public class StringBlockMechanicListener implements Listener {
     private boolean handleStackInteraction(StringBlockMechanic mechanic, Block block, Player player, ItemStack item,
                                            EquipmentSlot hand) {
         Tripwire tripwire = (Tripwire) block.getBlockData();
-        int currentVariation = StringBlockMechanicFactory.getCode(tripwire);
+        var model = PlacedBlockIndex.model(block);
+        int currentVariation = model == null ? StringBlockMechanicFactory.getCode(tripwire) : model.variation();
 
         StringBlockMechanic.StackVariation nextStack = mechanic.getNextStackVariation(currentVariation);
         if (nextStack == null) return false; // Already at max stack level
@@ -238,6 +190,7 @@ public class StringBlockMechanicListener implements Listener {
             return true;
         }
 
+        if (model != null) PlacedBlockIndex.mark(block, Material.TRIPWIRE, nextStack.customVariation());
         if (player.getGameMode() != GameMode.CREATIVE) {
             item.setAmount(item.getAmount() - 1);
         }
@@ -273,15 +226,6 @@ public class StringBlockMechanicListener implements Listener {
         if (StringBlockMechanicFactory.getInstance().disableVanillaString) {
             event.setUseItemInHand(Event.Result.DENY);
         }
-    }
-
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onPlacingString(final BlockPlaceEvent event) {
-        Block placedBlock = event.getBlockPlaced();
-        if (placedBlock.getType() != Material.TRIPWIRE || OraxenItems.exists(event.getItemInHand()))
-            return;
-        // Placing string, meant for the first blockstate as invisible string
-        placedBlock.setBlockData(Material.TRIPWIRE.createBlockData(), false);
     }
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -529,8 +473,9 @@ public class StringBlockMechanicListener implements Listener {
         if (!event.getBlock().isLiquid() || changed.getType() != Material.TRIPWIRE)
             return;
 
-        event.setCancelled(true);
         StringBlockMechanic mechanicBelow = OraxenBlocks.getStringMechanic(changedBelow);
+        if (!OraxenBlocks.isOraxenStringBlock(changed) && (mechanicBelow == null || !mechanicBelow.isTall())) return;
+        event.setCancelled(true);
         if (OraxenBlocks.isOraxenStringBlock(changed))
             OraxenBlocks.remove(changed.getLocation(), null, true);
         else if (mechanicBelow != null && mechanicBelow.isTall())
@@ -653,11 +598,13 @@ public class StringBlockMechanicListener implements Listener {
 
         // Store oldData incase event(s) is cancelled, set the target blockData
         Block blockAbove = target.getRelative(BlockFace.UP);
-        final BlockData oldData = target.getBlockData();
+        final var replaced = target.getState();
+        final BlockData oldData = replaced.getBlockData();
         final BlockData oldDataAbove = blockAbove.getBlockData();
-        target.setBlockData(newData);
+        if (mechanic != null) PlacedBlockIndex.mark(target, Material.TRIPWIRE, mechanic.getCustomVariation());
+        target.setBlockData(newData, mechanic == null);
 
-        final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, target.getState(), placedAgainst, item,
+        final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, replaced, placedAgainst, item,
                 player, true, hand);
 
         if (mechanic != null && mechanic.isTall()) {
@@ -676,6 +623,7 @@ public class StringBlockMechanicListener implements Listener {
 
         // Call the event and check if it is cancelled, if so reset BlockData
         if (!blockPlaceEvent.callEvent() || !blockPlaceEvent.canBuild()) {
+            if (mechanic != null) PlacedBlockIndex.remove(target);
             target.setBlockData(oldData);
             if (mechanic != null && mechanic.isTall())
                 blockAbove.setBlockData(oldDataAbove);
@@ -686,6 +634,7 @@ public class StringBlockMechanicListener implements Listener {
             OraxenStringBlockPlaceEvent oraxenPlaceEvent = new OraxenStringBlockPlaceEvent(mechanic, target, player,
                     item, hand);
             if (!oraxenPlaceEvent.callEvent()) {
+                if (mechanic != null) PlacedBlockIndex.remove(target);
                 target.setBlockData(oldData);
                 if (mechanic.isTall())
                     blockAbove.setBlockData(oldDataAbove);

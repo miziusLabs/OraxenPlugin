@@ -30,14 +30,14 @@ public final class PaperConfigUpdater {
     private PaperConfigUpdater() {}
 
     /**
-     * Ensures all block update settings are disabled in paper-global.yml.
+     * Restore native block updates for vanilla blocks.
      * Updates: disable-noteblock-updates, disable-tripwire-updates, disable-chorus-plant-updates
      * <p>
      * Intended for Paper 1.20.1+ servers and compatible forks.
      *
      * @return list of setting names that were updated (empty if none changed)
      */
-    public static List<String> ensureAllBlockUpdatesDisabled() {
+    public static List<String> configureBlockUpdates() {
         List<String> updatedSettings = new ArrayList<>();
         updatedBlockUpdateSettings = Set.of();
 
@@ -83,14 +83,13 @@ public final class PaperConfigUpdater {
 
                 // Process settings within block-updates
                 if (inBlockUpdates) {
-                    String updated = tryUpdateSetting(line, "disable-noteblock-updates", updatedSettings);
-                    if (updated != null) { updatedLines.set(i, updated); continue; }
-
-                    updated = tryUpdateSetting(line, "disable-tripwire-updates", updatedSettings);
-                    if (updated != null) { updatedLines.set(i, updated); continue; }
-
-                    updated = tryUpdateSetting(line, "disable-chorus-plant-updates", updatedSettings);
-                    if (updated != null) { updatedLines.set(i, updated); }
+                    for (String flag : List.of("disable-noteblock-updates", "disable-tripwire-updates", "disable-chorus-plant-updates")) {
+                        String updated = tryUpdateSetting(line, flag, updatedSettings);
+                        if (updated != null) {
+                            updatedLines.set(i, updated);
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -110,7 +109,7 @@ public final class PaperConfigUpdater {
 
     /**
      * @param settingName one of: disable-noteblock-updates, disable-tripwire-updates, disable-chorus-plant-updates
-     * @return true when this setting was changed from false -> true by Oraxen in this startup
+     * @return true when this setting was changed by Oraxen in this startup
      */
     public static boolean wasBlockUpdateSettingUpdated(String settingName) {
         return updatedBlockUpdateSettings.contains(settingName);
@@ -174,13 +173,12 @@ public final class PaperConfigUpdater {
     }
 
     static String tryUpdateSetting(String line, String settingName, List<String> updatedSettings) {
-        // Pattern: "  disable-noteblock-updates: false # comment" -> true, keeping the comment
-        Pattern pattern = Pattern.compile("^(\\s*)" + Pattern.quote(settingName) + ":\\s*(?i:false)(\\s+#.*)?\\s*$");
+        Pattern pattern = Pattern.compile("^(\\s*)" + Pattern.quote(settingName) + ":\\s*(?i:true)(\\s+#.*)?\\s*$");
         Matcher matcher = pattern.matcher(line);
 
         if (matcher.matches()) {
             updatedSettings.add(settingName);
-            return matcher.group(1) + settingName + ": true" + (matcher.group(2) != null ? matcher.group(2) : "");
+            return matcher.group(1) + settingName + ": false" + (matcher.group(2) != null ? matcher.group(2) : "");
         }
         return null;
     }

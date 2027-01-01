@@ -91,6 +91,21 @@ import java.util.function.Supplier;
 import static io.th0rgal.oraxen.nms.NMSHandler.normalizeComponentKey;
 
 public class NMSHandler implements io.th0rgal.oraxen.nms.NMSHandler {
+    @Override
+    public java.util.BitSet legacyBlockSections(org.bukkit.Chunk chunk) {
+        var level = ((CraftWorld) chunk.getWorld()).getHandle();
+        var loaded = level.getChunkSource().getChunkNow(chunk.getX(), chunk.getZ());
+        if (loaded == null) return null;
+        var sections = loaded.getSections();
+        var candidates = new java.util.BitSet(sections.length);
+        for (int i = 0; i < sections.length; i++) {
+            if (sections[i].maybeHas(state -> state.is(net.minecraft.world.level.block.Blocks.NOTE_BLOCK)
+                    || state.is(net.minecraft.world.level.block.Blocks.TRIPWIRE)
+                    || state.is(net.minecraft.world.level.block.Blocks.CHORUS_PLANT))) candidates.set(i);
+        }
+        return candidates;
+    }
+
 
     private static final String BUKKIT_VALUES = "PublicBukkitValues";
 
@@ -730,6 +745,32 @@ public class NMSHandler implements io.th0rgal.oraxen.nms.NMSHandler {
         metadata.add(SynchedEntityData.DataValue.create(
                 new EntityDataAccessor<>(27, EntityDataSerializers.BYTE), flags));
         connection.send(new ClientboundSetEntityDataPacket(entityId, metadata));
+    }
+
+    @Override
+    public boolean useBlockItem(Player player, EquipmentSlot slot, Block against, org.bukkit.block.BlockFace face) {
+        ServerPlayer handle = ((CraftPlayer) player).getHandle();
+        InteractionHand hand = slot == EquipmentSlot.HAND ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+        var stack = handle.getItemInHand(hand);
+        if (!(stack.getItem() instanceof BlockItem)) return false;
+        var hit = getPlayerPOVHitResult(((Entity) handle).level(), handle, ClipContext.Fluid.NONE);
+        if (!hit.getBlockPos().equals(new BlockPos(against.getX(), against.getY(), against.getZ()))
+                || !hit.getDirection().name().equals(face.name())) return false;
+        int count = stack.getCount();
+        stack.useOn(new UseOnContext(handle, hand, hit));
+        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE) stack.setCount(count);
+        return true;
+    }
+
+    @Override
+    public void previewMiningSpeed(Player player, double multiplier) {
+        ServerPlayer handle = ((CraftPlayer) player).getHandle();
+        var speed = handle.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.BLOCK_BREAK_SPEED);
+        if (speed == null) return;
+        var preview = new net.minecraft.world.entity.ai.attributes.AttributeInstance(speed.getAttribute(), ignored -> {});
+        preview.setBaseValue(speed.getValue() * multiplier);
+        handle.connection.send(new ClientboundUpdateAttributesPacket(handle.getId(), List.of(
+                multiplier == 1.0D ? speed : preview)));
     }
 
     @Override

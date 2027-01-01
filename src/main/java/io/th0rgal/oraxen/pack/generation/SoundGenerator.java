@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.pack.generation;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -11,10 +12,12 @@ import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import org.apache.commons.io.IOUtils;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -70,10 +73,42 @@ class SoundGenerator {
         if (outputJsons.isEmpty() && soundManager.isAutoGenerate())
             outputJsons.put("minecraft", new JsonObject());
 
+        Map<String, String> replacements = new LinkedHashMap<>();
+        if (soundManager.isAutoGenerate()) {
+            JsonObject minecraft = outputJsons.computeIfAbsent("minecraft", ignored -> new JsonObject());
+            for (CustomSound sound : customSounds) {
+                String alias = sound.getKey();
+                if (!sound.getNamespace().equals("minecraft") || !alias.matches("required[.](wood|stone)[.](step|place|break|fall|hit)")) continue;
+                String original = "block" + alias.substring("required".length());
+                redirectSound(minecraft, original, alias);
+                replacements.put(original, "minecraft:" + alias);
+            }
+        }
+        BlockSounds.setReplacements(replacements);
+
         for (Map.Entry<String, JsonObject> entry : outputJsons.entrySet()) {
             InputStream soundInput = new ByteArrayInputStream(entry.getValue().toString().getBytes(StandardCharsets.UTF_8));
             output.add(new VirtualFile("assets/" + entry.getKey(), "sounds.json", soundInput));
         }
+    }
+
+    static void redirectSound(JsonObject minecraft, String original, String alias) {
+        JsonElement override = minecraft.get(original);
+        if (override != null && override.isJsonObject()) {
+            JsonObject definition = override.getAsJsonObject();
+            if (!definition.has("replace") || !definition.get("replace").getAsBoolean()) {
+                JsonObject merged = minecraft.getAsJsonObject(alias).deepCopy();
+                if (definition.has("sounds")) merged.getAsJsonArray("sounds").addAll(definition.getAsJsonArray("sounds"));
+                definition.entrySet().forEach(e -> {
+                    if (!e.getKey().equals("sounds")) merged.add(e.getKey(), e.getValue());
+                });
+                minecraft.add(alias, merged);
+            } else minecraft.add(alias, definition);
+        }
+        JsonObject silent = new JsonObject();
+        silent.addProperty("replace", true);
+        silent.add("sounds", new JsonArray());
+        minecraft.add(original, silent);
     }
 
     private Collection<CustomSound> handleCustomSoundEntries(Collection<CustomSound> sounds) {
@@ -82,12 +117,30 @@ class SoundGenerator {
         ConfigurationSection furniture = mechanic.getConfigurationSection("furniture");
         ConfigurationSection block = mechanic.getConfigurationSection("block");
 
+        // Servers that ran remove-defaults can have no aliases left in sounds.yml.
+        try (InputStream input = OraxenPlugin.get().getResource("sounds.yml")) {
+            if (input != null) {
+                var defaults = YamlConfiguration.loadConfiguration(
+                        new InputStreamReader(input, StandardCharsets.UTF_8));
+                for (CustomSound sound : new SoundManager(defaults).getCustomSounds()) {
+                    if (sound.getKey().startsWith("required.") && sounds.stream().noneMatch(s -> s.getId().equals(sound.getId())))
+                        sounds.add(sound);
+                }
+            }
+        } catch (IOException exception) {
+            Logs.debug(exception);
+        }
+
         handleWoodSoundEntries(sounds, customSounds, block);
         handleStoneSoundEntries(sounds, customSounds, block, furniture);
 
         // Clear the sounds.json file of yaml configuration entries that should not be
         // there
         removeUnwantedSoundEntries(sounds);
+        // Older sounds.yml files mute these events globally and rely on listener replays.
+        sounds.removeIf(sound -> sound.getNamespace().equals("minecraft") && sound.isReplace()
+                && sound.getSounds().isEmpty()
+                && sound.getName().matches("block[.](wood|stone)[.](step|place|break|fall|hit)"));
 
         return sounds;
     }

@@ -10,16 +10,18 @@ import io.th0rgal.oraxen.mechanics.MechanicsManager;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockStateCodec;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.CustomBlockService;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.directional.DirectionalBlock;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.farmblock.FarmBlockTask;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.logstrip.LogStripListener;
-import io.th0rgal.oraxen.nms.NMSHandlers;
-import io.th0rgal.oraxen.utils.PaperConfigUpdater;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.breaker.ClientSideBlockBreakSuppressor;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.bukkit.Bukkit;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Instrument;
 import org.bukkit.Material;
 import org.bukkit.Note;
@@ -30,15 +32,8 @@ import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-
 public class NoteBlockMechanicFactory extends MechanicFactory {
 
-    // Higher ids wrap around to the block states of 374 and 375
     public static final int MAX_BLOCK_VARIATION = BlockStateCodec.MAX_NOTEBLOCK_VARIATION;
     // Repopulated on reload (a region/command thread on Folia) while every block
     // event handler reads it from other region threads.
@@ -64,7 +59,10 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
         BLOCK_PER_VARIATION.clear();
         CustomBlockService.clearNoteBlocks();
         variants = new JsonObject();
-        variants.add("instrument=harp,powered=false", getModelJson("block/note_block"));
+        JsonObject vanilla = getModelJson("block/note_block");
+        variants.add("instrument=harp,powered=false", vanilla);
+        variants.add("instrument=basedrum,note=0,powered=false", vanilla);
+        for (int id = 0; id <= MAX_BLOCK_VARIATION; id++) variants.add(getBlockstateVariantName(id), vanilla);
         toolTypes = section.getStringList("tool_types");
         farmBlockCheckDelay = section.getInt("farmblock_check_delay");
         farmBlock = false;
@@ -76,6 +74,17 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
 
     public static String getInstrumentName(int id) {
         return BlockStateCodec.getNoteBlockInstrumentName(id);
+    }
+
+    public static NoteBlock vanillaModel(NoteBlock data) {
+        if (!BLOCK_PER_VARIATION.containsKey(BlockStateCodec.decodeNoteBlockVariation(data))) return data;
+
+        // Keep the pitch for client-side note particles. Unpowered harp states are always reserved.
+        NoteBlock fallback = (NoteBlock) data.clone();
+        fallback.setInstrument(Instrument.PIANO);
+        if (fallback.isPowered() && BLOCK_PER_VARIATION.containsKey(BlockStateCodec.decodeNoteBlockVariation(fallback)))
+            fallback.setPowered(false);
+        return fallback;
     }
 
     public static JsonObject getModelJson(String modelName) {
@@ -156,7 +165,6 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
         return removeMineableTag;
     }
 
-
     /**
      * Attempts to set the block directly to the model and texture of an Oraxen item.
      *
@@ -165,7 +173,9 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
      */
     public static void setBlockModel(Block block, String itemId) {
         NoteBlockMechanic mechanic = OraxenBlocks.getNoteBlockMechanic(itemId);
-        if (mechanic != null) block.setBlockData(createNoteBlockData(mechanic.getCustomVariation()));
+        if (mechanic == null) return;
+        PlacedBlockIndex.mark(block, org.bukkit.Material.NOTE_BLOCK, mechanic.getCustomVariation());
+        block.setBlockData(createNoteBlockData(mechanic.getCustomVariation()), false);
     }
 
     private String getBlockstateContent() {
@@ -194,14 +204,7 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
 
         // Physics-related stuff
         MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new NoteBlockMechanicListener.NoteBlockMechanicPaperListener());
-        boolean noteblockUpdatesDisabled = NMSHandlers.isNoteblockUpdatesDisabled();
-        if (!noteblockUpdatesDisabled)
-            MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new NoteBlockMechanicListener.NoteBlockMechanicPhysicsListener());
-        // Warn if Paper config is not set (auto-update happens earlier in plugin enable)
-        if (!noteblockUpdatesDisabled
-                && PaperConfigUpdater.wasBlockUpdateSettingUpdated("disable-noteblock-updates")) {
-            Logs.logWarning("Paper block-updates.disable-noteblock-updates is not enabled, restart may be required");
-        }
+        MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new NoteBlockMechanicListener.NoteBlockMechanicPhysicsListener());
         if (!VersionUtil.supportsNmsHandler() || !ClientSideBlockBreakSuppressor.isSupported()) {
             Logs.logWarning("Note-block stack flicker prevention requires Paper 1.21.2+.");
             Logs.logWarning("This server will keep the legacy note-block break path.");
@@ -261,10 +264,6 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
      * @param itemID The id of an item implementing NoteBlockMechanic
      */
     public NoteBlock createNoteBlockData(String itemID) {
-        /* We have 16 instruments with 25 notes. All of those blocks can be powered.
-         * That's: 16*25*2 = 800 variations. The first 25 variations of PIANO (not powered)
-         * will be reserved for the vanilla behavior. Ids start at 26, which leaves 774 variations
-         */
         return createNoteBlockData(((NoteBlockMechanic) getInstance().getMechanic(itemID)).getCustomVariation());
     }
 
@@ -284,13 +283,13 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
 
     @Override
     public @Nullable String getMechanicDescription() {
-        return "Creates custom blocks using noteblock states (up to 774 variations)";
+        return "Creates custom blocks using noteblock states (up to " + (MAX_BLOCK_VARIATION + 1) + " variations)";
     }
 
     @Override
     public @NotNull List<MechanicConfigProperty> getConfigSchema() {
         return List.of(
-                MechanicConfigProperty.integer("custom_variation", "Unique variation ID (0-773)", 0, 0, MAX_BLOCK_VARIATION),
+                MechanicConfigProperty.integer("custom_variation", "Unique variation ID (0-" + MAX_BLOCK_VARIATION + ")", 0, 0, MAX_BLOCK_VARIATION),
                 MechanicConfigProperty.string("model", "Block model path"),
                 MechanicConfigProperty.decimal("hardness", "Block break hardness", 1.0, 0.0),
                 MechanicConfigProperty.integer("light", "Light level emitted (0-15)", 0, 0, 15),

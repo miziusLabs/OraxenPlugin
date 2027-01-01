@@ -15,6 +15,7 @@ import io.th0rgal.oraxen.mechanics.provided.gameplay.block.CustomBlockService;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.chorusblock.ChorusBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.chorusblock.ChorusBlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.chorusblock.ChorusBlockMechanicListener;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.noteblock.NoteBlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.shaped.ShapedBlockMechanic;
@@ -319,6 +320,7 @@ public class OraxenBlocks {
             block.setBlockData(door, false);
         }
         ShapedBlockMechanic.setItemId(BlockHelpers.getPDC(block), mechanic.getItemID());
+        PlacedBlockIndex.markShaped(block);
         createInitialLight(block, mechanic.getItemID());
 
         if (mechanic.getBlockType() != ShapedBlockType.DOOR) return;
@@ -329,6 +331,7 @@ public class OraxenBlocks {
             upperBlock.setBlockData(door, false);
         }
         ShapedBlockMechanic.setItemId(BlockHelpers.getPDC(upperBlock), mechanic.getItemID());
+        PlacedBlockIndex.markShaped(upperBlock);
         createInitialLight(upperBlock, mechanic.getItemID());
     }
 
@@ -451,8 +454,10 @@ public class OraxenBlocks {
 
     private static void sendBreakEffects(Block block, Player player) {
         block.getWorld().sendGameEvent(player, GameEvent.BLOCK_DESTROY, block.getLocation().toVector());
-        if (block.getType() == Material.NOTE_BLOCK)
-            block.getWorld().playEffect(block.getLocation(), Effect.STEP_SOUND, block.getBlockData());
+        if (block.getType() != Material.NOTE_BLOCK) return;
+        var model = PlacedBlockIndex.model(block);
+        block.getWorld().playEffect(block.getLocation(), Effect.STEP_SOUND,
+                model == null ? block.getBlockData() : model.data());
     }
 
     private static boolean dropStorageIfPresent(Mechanic mechanic, Block block, String itemID) {
@@ -493,8 +498,8 @@ public class OraxenBlocks {
         // For stackable blocks, multiply drops by the stack level
         ItemStack tool = player != null ? player.getInventory().getItemInMainHand() : new ItemStack(Material.AIR);
         Drop effectiveDrop = mechanic.getDrop(tool);
-        if (mechanic.isStackable() && overrideDrop == null && block.getBlockData() instanceof org.bukkit.block.data.type.Tripwire tripwire) {
-            int variation = StringBlockMechanicFactory.getCode(tripwire);
+        if (mechanic.isStackable() && overrideDrop == null) {
+            int variation = PlacedBlockIndex.variation(block);
             int multiplier = mechanic.getStackDropMultiplier(variation);
             if (multiplier > 1) {
                 List<Loot> multipliedLoots = new ArrayList<>();
@@ -617,7 +622,9 @@ public class OraxenBlocks {
     }
 
     private static void clearShapedBlockData(Block block) {
-        ShapedBlockMechanic.removeItemId(BlockHelpers.getPDC(block));
+        var data = BlockHelpers.getPDC(block);
+        if (ShapedBlockMechanic.getItemId(data) != null) PlacedBlockIndex.forget(block);
+        ShapedBlockMechanic.removeItemId(data);
     }
 
     /**
@@ -644,8 +651,7 @@ public class OraxenBlocks {
     public static NoteBlockMechanic getNoteBlockMechanic(Block block) {
         if (!NoteBlockMechanicFactory.isEnabled()) return null;
         if (block.getType() != Material.NOTE_BLOCK) return null;
-        final NoteBlock noteblock = (NoteBlock) block.getBlockData();
-        return NoteBlockMechanicFactory.getBlockMechanic(BlockStateCodec.decodeNoteBlockVariation(noteblock));
+        return NoteBlockMechanicFactory.getBlockMechanic(PlacedBlockIndex.variation(block));
     }
 
     @org.jetbrains.annotations.Nullable
@@ -665,10 +671,8 @@ public class OraxenBlocks {
     @org.jetbrains.annotations.Nullable
     public static StringBlockMechanic getStringMechanic(Block block) {
         if (!StringBlockMechanicFactory.isEnabled()) return null;
-        if (block.getType() == Material.TRIPWIRE) {
-            final Tripwire tripwire = (Tripwire) block.getBlockData();
-            return StringBlockMechanicFactory.getBlockMechanic(BlockStateCodec.decodeTripwireVariation(tripwire));
-        } else return null;
+        if (block.getType() != Material.TRIPWIRE) return null;
+        return StringBlockMechanicFactory.getBlockMechanic(PlacedBlockIndex.variation(block));
     }
 
     @org.jetbrains.annotations.Nullable
@@ -688,10 +692,8 @@ public class OraxenBlocks {
     @org.jetbrains.annotations.Nullable
     public static ChorusBlockMechanic getChorusMechanic(Block block) {
         if (!ChorusBlockMechanicFactory.isEnabled()) return null;
-        if (block.getType() == Material.CHORUS_PLANT) {
-            final MultipleFacing multipleFacing = (MultipleFacing) block.getBlockData();
-            return ChorusBlockMechanicFactory.getBlockMechanic(BlockStateCodec.decodeChorusVariation(multipleFacing));
-        } else return null;
+        if (block.getType() != Material.CHORUS_PLANT) return null;
+        return ChorusBlockMechanicFactory.getBlockMechanic(PlacedBlockIndex.variation(block));
     }
 
     @org.jetbrains.annotations.Nullable

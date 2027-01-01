@@ -5,7 +5,8 @@ import io.th0rgal.oraxen.api.OraxenBlocks;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.mechanics.Mechanic;
-import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockStateCodec;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
+import io.th0rgal.oraxen.protection.AntiGriefLib;
 import io.th0rgal.oraxen.utils.BlockHelpers;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
 import io.th0rgal.oraxen.utils.blocksounds.BlockAudioEngine;
@@ -13,8 +14,6 @@ import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.breaker.BreakerSystem;
 import io.th0rgal.oraxen.utils.breaker.HardnessModifier;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import io.th0rgal.oraxen.protection.AntiGriefLib;
-import org.jetbrains.annotations.Nullable;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -23,8 +22,8 @@ import org.bukkit.Sound;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Bisected;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.Slab;
@@ -35,25 +34,19 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
-import org.bukkit.event.block.BlockFormEvent;
-import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.BlockPhysicsEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.world.ChunkLoadEvent;
-import org.bukkit.Chunk;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Handles placement, breaking, and interactions for shaped blocks (stairs, slabs, doors, trapdoors, grates, bulbs).
  *
- * Custom blocks use WAXED copper materials with custom textures.
- * Vanilla waxed copper is converted to NON-WAXED copper and marked to prevent oxidation,
- * preserving vanilla copper functionality while avoiding texture conflicts.
- *
- * Bulbs (copper bulbs) are particularly useful for transparent full blocks like custom leaves.
+ * Only custom placements carry the shaped block item ID.
  */
 public class ShapedBlockMechanicListener implements Listener {
 
@@ -97,110 +90,6 @@ public class ShapedBlockMechanicListener implements Listener {
         };
     }
 
-    // ==================== VANILLA COPPER HANDLING ====================
-
-    /**
-     * Convert vanilla waxed copper blocks to non-waxed copper when placed.
-     * The block is marked as "vanilla_waxed" to prevent oxidation while keeping vanilla appearance.
-     */
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onPlaceVanillaWaxed(BlockPlaceEvent event) {
-        if (!shouldHandleVanillaWaxed()) return;
-
-        Block placed = event.getBlockPlaced();
-        Material material = placed.getType();
-
-        // Check if this is a waxed copper material used by shaped blocks
-        if (!ShapedBlockType.isWaxedCopper(material)) return;
-
-        // Check if the item used is a custom Oraxen item (don't convert those)
-        ItemStack item = event.getItemInHand();
-        if (OraxenItems.exists(item)) return;
-
-        // Convert waxed to non-waxed equivalent
-        Material vanillaMaterial = ShapedBlockType.toVanilla(material);
-        if (vanillaMaterial == null) return;
-
-        // Copy block data to new material
-        BlockData oldData = placed.getBlockData();
-        BlockData newData = vanillaMaterial.createBlockData();
-        copyBlockData(oldData, newData);
-        placed.setBlockData(newData, false);
-
-        // Mark as vanilla waxed to prevent oxidation
-        setVanillaWaxed(placed, true);
-    }
-
-    /**
-     * Handle honeycomb waxing of vanilla (non-waxed) copper blocks.
-     * Instead of converting to waxed copper, mark as "vanilla_waxed".
-     */
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onWaxVanillaCopper(PlayerInteractEvent event) {
-        if (!shouldHandleVanillaWaxed()) return;
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
-        if (event.getHand() != EquipmentSlot.HAND) return;
-        if (event.useItemInHand() == Event.Result.DENY) return;
-
-        Block block = event.getClickedBlock();
-        if (block == null) return;
-
-        ItemStack item = event.getItem();
-        if (item == null || item.getType() != Material.HONEYCOMB) return;
-
-        // Check if it's a vanilla copper block (not already waxed)
-        if (!ShapedBlockType.isVanillaCopper(block.getType())) return;
-
-        // Don't wax if already marked as vanilla waxed
-        if (isVanillaWaxed(block)) return;
-
-        // Cancel vanilla waxing behavior
-        event.setCancelled(true);
-
-        // Mark as waxed instead of converting material
-        setVanillaWaxed(block, true);
-
-        // Consume honeycomb
-        Player player = event.getPlayer();
-        if (player.getGameMode() != GameMode.CREATIVE) {
-            item.setAmount(item.getAmount() - 1);
-        }
-
-        // Play wax sound
-        block.getWorld().playSound(block.getLocation(), Sound.ITEM_HONEYCOMB_WAX_ON, 1.0f, 1.0f);
-    }
-
-    /**
-     * Handle axe scraping of vanilla waxed copper blocks.
-     * Removes the "vanilla_waxed" marker, allowing oxidation again.
-     */
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onUnwaxVanillaCopper(PlayerInteractEvent event) {
-        if (!shouldHandleVanillaWaxed()) return;
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
-        if (event.getHand() != EquipmentSlot.HAND) return;
-        if (event.useItemInHand() == Event.Result.DENY) return;
-
-        Block block = event.getClickedBlock();
-        if (block == null) return;
-
-        ItemStack item = event.getItem();
-        if (item == null || !Tag.ITEMS_AXES.isTagged(item.getType())) return;
-
-        // Check if it's a vanilla copper block that's marked as waxed
-        if (!ShapedBlockType.isVanillaCopper(block.getType())) return;
-        if (!isVanillaWaxed(block)) return;
-
-        // Cancel vanilla behavior
-        event.setCancelled(true);
-
-        // Remove waxed marker
-        setVanillaWaxed(block, false);
-
-        // Play scrape sound
-        block.getWorld().playSound(block.getLocation(), Sound.ITEM_AXE_WAX_OFF, 1.0f, 1.0f);
-    }
-
     /**
      * Prevent unwaxing of custom shaped blocks with an axe.
      */
@@ -222,90 +111,6 @@ public class ShapedBlockMechanicListener implements Listener {
 
         // Prevent unwaxing custom blocks
         event.setCancelled(true);
-    }
-
-    /**
-     * Prevent oxidation of both custom blocks and vanilla waxed copper.
-     */
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onOxidize(BlockFormEvent event) {
-        if (!shouldHandleVanillaWaxed()) return;
-
-        Block block = event.getBlock();
-        Material newType = event.getNewState().getType();
-
-        // Prevent oxidation of custom shaped blocks (waxed copper)
-        if (ShapedBlockType.isWaxedCopper(block.getType())) {
-            event.setCancelled(true);
-            return;
-        }
-
-        // Prevent oxidation of vanilla copper marked as waxed
-        if (ShapedBlockType.isVanillaCopper(block.getType()) && isVanillaWaxed(block)) {
-            event.setCancelled(true);
-        }
-    }
-
-    // ==================== WORLD GENERATION ====================
-
-    /**
-     * Handle waxed copper blocks in newly generated chunks (e.g., Trial Chambers).
-     * Converts them to non-waxed variants with oxidation prevention marker.
-     */
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onChunkLoad(ChunkLoadEvent event) {
-        if (!factory.handleWorldGeneration() || !factory.hasCustomBlocks()) return;
-        if (!event.isNewChunk()) return;
-
-        Chunk chunk = event.getChunk();
-        Location chunkLocation = new Location(chunk.getWorld(), chunk.getX() << 4,
-            chunk.getWorld().getMinHeight(), chunk.getZ() << 4);
-
-        // Schedule conversion for next tick to ensure chunk is fully loaded
-        SchedulerUtil.runAtLocationLater(chunkLocation, 1L, () -> convertWaxedCopperInChunk(chunk));
-    }
-
-    /**
-     * Convert all waxed copper blocks in a chunk to non-waxed variants.
-     */
-    private void convertWaxedCopperInChunk(Chunk chunk) {
-        if (!chunk.isLoaded()) return;
-
-        int minY = chunk.getWorld().getMinHeight();
-        int maxY = chunk.getWorld().getMaxHeight();
-
-        int converted = 0;
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                for (int y = minY; y < maxY; y++) {
-                    Block block = chunk.getBlock(x, y, z);
-                    Material material = block.getType();
-
-                    if (!ShapedBlockType.isWaxedCopper(material)) continue;
-
-                    Material vanillaMaterial = ShapedBlockType.toVanilla(material);
-                    if (vanillaMaterial == null) continue;
-
-                    // Copy block data to new material
-                    BlockData oldData = block.getBlockData();
-                    BlockData newData = vanillaMaterial.createBlockData();
-                    copyBlockData(oldData, newData);
-                    block.setBlockData(newData, false);
-
-                    // Mark as vanilla waxed to prevent oxidation
-                    setVanillaWaxed(block, true);
-                    converted++;
-                }
-            }
-        }
-
-        if (Settings.DEBUG.toBool() && converted > 0) {
-            Logs.logInfo("[ShapedBlock] Converted <blue>" + converted + "</blue> waxed copper blocks in chunk <blue>" + chunk.getX() + "</blue>, <blue>" + chunk.getZ() + "</blue>");
-        }
-    }
-
-    private boolean shouldHandleVanillaWaxed() {
-        return factory.convertVanillaWaxed() && factory.hasCustomBlocks();
     }
 
     // ==================== CUSTOM BLOCK PLACEMENT ====================
@@ -439,6 +244,7 @@ public class ShapedBlockMechanicListener implements Listener {
     private void revertPlacement(Block targetBlock, ShapedBlockMechanic mechanic, org.bukkit.block.BlockState replacedState) {
         // Clean up PDC data before removing blocks
         PersistentDataContainer blockData = BlockHelpers.getPDC(targetBlock);
+        PlacedBlockIndex.forget(targetBlock);
         ShapedBlockMechanic.removeItemId(blockData);
 
         // Restore original block state instead of just setting to AIR
@@ -447,6 +253,7 @@ public class ShapedBlockMechanicListener implements Listener {
         if (mechanic.getBlockType() == ShapedBlockType.DOOR) {
             Block upperBlock = targetBlock.getRelative(BlockFace.UP);
             PersistentDataContainer upperBlockData = BlockHelpers.getPDC(upperBlock);
+            PlacedBlockIndex.forget(upperBlock);
             ShapedBlockMechanic.removeItemId(upperBlockData);
             // Upper block was always air/replaceable before door placement
             upperBlock.setType(Material.AIR);
@@ -694,6 +501,7 @@ public class ShapedBlockMechanicListener implements Listener {
     private void markAsCustomBlock(Block block, ShapedBlockMechanic mechanic) {
         PersistentDataContainer blockData = BlockHelpers.getPDC(block);
         ShapedBlockMechanic.setItemId(blockData, mechanic.getItemID());
+        PlacedBlockIndex.markShaped(block);
     }
 
     // ==================== STAIR SHAPE CALCULATION ====================
@@ -856,13 +664,6 @@ public class ShapedBlockMechanicListener implements Listener {
             case EAST -> BlockFace.NORTH;
             default -> face;
         };
-    }
-
-    /**
-     * Copy block data properties from one BlockData to another (same block type family).
-     */
-    private void copyBlockData(BlockData from, BlockData to) {
-        BlockStateCodec.copyPose(from, to);
     }
 
     // ==================== VANILLA WAXED MARKER METHODS ====================

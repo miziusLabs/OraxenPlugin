@@ -3,7 +3,19 @@ package io.th0rgal.oraxen.utils.blocksounds;
 import io.th0rgal.oraxen.utils.BlockHelpers;
 import org.bukkit.configuration.ConfigurationSection;
 
+import java.util.Map;
+
 public class BlockSounds {
+
+    private static volatile Map<String, String> replacements = Map.of();
+
+    public static void setReplacements(Map<String, String> sounds) {
+        replacements = Map.copyOf(sounds);
+    }
+
+    public static String replacement(String path) {
+        return path == null ? null : replacements.get(path);
+    }
 
     public static final String VANILLA_STONE_PLACE = "minecraft:required.stone.place";
     public static final String VANILLA_STONE_BREAK = "minecraft:required.stone.break";

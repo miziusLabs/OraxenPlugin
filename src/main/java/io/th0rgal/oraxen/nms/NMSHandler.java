@@ -24,6 +24,11 @@ import java.util.Set;
 import java.util.UUID;
 
 public interface NMSHandler {
+    /** Null requests the Bukkit snapshot fallback. */
+    default java.util.BitSet legacyBlockSections(org.bukkit.Chunk chunk) {
+        return null;
+    }
+
 
     default boolean supportsNativePacketHandling() {
         return false;
@@ -135,6 +140,12 @@ public interface NMSHandler {
                                          byte billboard, float viewRange, int lineWidth,
                                          int backgroundArgb, byte textOpacity, byte flags) {
     }
+
+    default boolean useBlockItem(Player player, EquipmentSlot slot, Block against, BlockFace face) {
+        return false;
+    }
+
+    default void previewMiningSpeed(Player player, double multiplier) {}
 
     /**
      * Send mount/ride packet (make entity ride another)

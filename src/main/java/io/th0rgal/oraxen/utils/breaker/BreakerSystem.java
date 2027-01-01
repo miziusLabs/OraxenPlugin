@@ -488,7 +488,7 @@ public class BreakerSystem implements Listener {
         if (player == null) return;
 
         // A new break can begin before this entity task runs. In that case the newer break still
-        // owns the suppression and will restore the real effects when it stops.
+        // owns the suppression and will restore the real mining speed when it stops.
         final Runnable restore = () -> {
             if (clientSideBreakSuppressions.containsValue(player)) return;
             ClientSideBlockBreakSuppressor.restore(player);

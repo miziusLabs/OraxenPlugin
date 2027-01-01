@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.mechanics.provided.gameplay.chorusblock;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.mechanics.Mechanic;
@@ -9,25 +10,20 @@ import io.th0rgal.oraxen.mechanics.MechanicsManager;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockStateCodec;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.CustomBlockService;
-import io.th0rgal.oraxen.nms.NMSHandlers;
-import io.th0rgal.oraxen.utils.PaperConfigUpdater;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.bukkit.Bukkit;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class ChorusBlockMechanicFactory extends MechanicFactory {
 
@@ -52,9 +48,6 @@ public class ChorusBlockMechanicFactory extends MechanicFactory {
         BLOCK_PER_VARIATION.clear();
         CustomBlockService.clearChorusBlocks();
         variants = new JsonObject();
-        // Reserve variation 0 (all faces false) for vanilla behavior
-        variants.add("east=false,north=false,south=false,west=false,up=false,down=false",
-                getModelJson("block/chorus_plant"));
         toolTypes = section.getStringList("tool_types");
         customSounds = areCustomSoundsEnabled();
         this.registerListeners = registerListeners;
@@ -125,14 +118,55 @@ public class ChorusBlockMechanicFactory extends MechanicFactory {
     public static void setBlockModel(Block block, String itemId) {
         ChorusBlockMechanic mechanic = getInstance().getMechanic(itemId);
         if (mechanic != null) {
-            block.setBlockData(createChorusData(mechanic.getCustomVariation()));
+            PlacedBlockIndex.mark(block, org.bukkit.Material.CHORUS_PLANT, mechanic.getCustomVariation());
+            block.setBlockData(createChorusData(mechanic.getCustomVariation()), false);
         }
     }
 
+    public static BlockData vanillaModel(BlockData data) {
+        int id = BlockStateCodec.decodeChorusVariation((MultipleFacing) data);
+        return BLOCK_PER_VARIATION.containsKey(id) ? createChorusData(0) : data;
+    }
+
     private String getBlockstateContent() {
+        JsonArray parts = new JsonArray();
+        for (int id = 0; id < 64; id++) {
+            String state = getBlockstateVariantName(id);
+            JsonObject when = new JsonObject();
+            for (String property : state.split(",")) {
+                String[] pair = property.split("=");
+                when.addProperty(pair[0], pair[1]);
+            }
+            if (variants.has(state)) {
+                addPart(parts, when, variants.getAsJsonObject(state));
+                continue;
+            }
+
+            // Build each connected face independently, including end caps on unconnected faces.
+            for (String face : when.keySet()) {
+                boolean connected = when.get(face).getAsBoolean();
+                JsonObject model = getModelJson(connected ? "block/chorus_plant_side" : "block/chorus_plant_noside");
+                switch (face) {
+                    case "east" -> model.addProperty("y", 90);
+                    case "south" -> model.addProperty("y", 180);
+                    case "west" -> model.addProperty("y", 270);
+                    case "up" -> model.addProperty("x", 270);
+                    case "down" -> model.addProperty("x", 90);
+                }
+                model.addProperty("uvlock", true);
+                addPart(parts, when, model);
+            }
+        }
         JsonObject chorusPlant = new JsonObject();
-        chorusPlant.add("variants", variants);
+        chorusPlant.add("multipart", parts);
         return chorusPlant.toString();
+    }
+
+    private static void addPart(JsonArray parts, JsonObject when, JsonObject model) {
+        JsonObject part = new JsonObject();
+        part.add("when", when);
+        part.add("apply", model);
+        parts.add(part);
     }
 
     private void enable() {
@@ -158,17 +192,8 @@ public class ChorusBlockMechanicFactory extends MechanicFactory {
         // Physics-related listeners
         MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(),
                 new ChorusBlockMechanicListener.ChorusBlockMechanicPaperListener());
-        boolean chorusPlantUpdatesDisabled = NMSHandlers.isChorusPlantUpdatesDisabled();
-        if (!chorusPlantUpdatesDisabled) {
-            MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(),
-                    new ChorusBlockMechanicListener.ChorusBlockMechanicPhysicsListener());
-        }
-
-        // Warn if Paper config is not set (auto-update happens earlier in plugin enable)
-        if (!chorusPlantUpdatesDisabled
-                && PaperConfigUpdater.wasBlockUpdateSettingUpdated("disable-chorus-plant-updates")) {
-            Logs.logWarning("Paper block-updates.disable-chorus-plant-updates is not enabled, restart may be required");
-        }
+        MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(),
+                new ChorusBlockMechanicListener.ChorusBlockMechanicPhysicsListener());
     }
 
     @Override

@@ -157,7 +157,8 @@ public class RemoveDefaultsCommand {
         List<Object> retainedSounds = new ArrayList<>();
         int removedEntries = 0;
         for (Object sound : currentSounds) {
-            if (sound instanceof Map<?, ?> soundMap && bundledEntries.contains(normalizeSoundMap(soundMap))) {
+            if (sound instanceof Map<?, ?> soundMap && bundledEntries.contains(normalizeSoundMap(soundMap))
+                    && !String.valueOf(soundMap.get("id")).startsWith("required.")) {
                 removedEntries++;
             } else {
                 retainedSounds.add(sound);

@@ -1,5 +1,7 @@
 package io.th0rgal.oraxen.utils.breaker;
 
+import io.th0rgal.oraxen.nms.NMSHandler;
+import io.th0rgal.oraxen.nms.NMSHandlers;
 import io.th0rgal.oraxen.utils.PotionUtils;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
@@ -8,6 +10,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Prevents a client from completing a vanilla block break while Oraxen owns the break progress.
@@ -15,6 +19,33 @@ import java.lang.reflect.Method;
  * left unchanged.
  */
 public final class ClientSideBlockBreakSuppressor {
+
+    private static final Set<Integer> suppressed = ConcurrentHashMap.newKeySet();
+
+    public static boolean isSuppressed(int entityId) {
+        return suppressed.contains(entityId);
+    }
+
+    static void forget(Player player) {
+        suppressed.remove(player.getEntityId());
+    }
+
+    static void suppress(Player player) {
+        if (NMSHandlers.getHandler() instanceof NMSHandler.EmptyNMSHandler) {
+            suppressLegacy(player);
+            return;
+        }
+        suppressed.add(player.getEntityId());
+        NMSHandlers.getHandler().previewMiningSpeed(player, 0.0D);
+    }
+
+    static void restore(Player player) {
+        if (suppressed.remove(player.getEntityId())) {
+            NMSHandlers.getHandler().previewMiningSpeed(player, 1.0D);
+        } else if (NMSHandlers.getHandler() instanceof NMSHandler.EmptyNMSHandler) {
+            restoreLegacy(player);
+        }
+    }
 
     // Resolve through the compatibility helper because older Bukkit versions exposed these under
     // the FAST_DIGGING/SLOW_DIGGING names.
@@ -30,15 +61,16 @@ public final class ClientSideBlockBreakSuppressor {
     }
 
     public static boolean isSupported() {
-        return SEND_EFFECT_CHANGE != null && SEND_EFFECT_REMOVE != null;
+        return (SEND_EFFECT_CHANGE != null && SEND_EFFECT_REMOVE != null)
+                || !(NMSHandlers.getHandler() instanceof NMSHandler.EmptyNMSHandler);
     }
 
-    static void suppress(final Player player) {
+    static void suppressLegacy(final Player player) {
         send(player, MINING_FATIGUE, 9);
         send(player, HASTE, 0);
     }
 
-    static void restore(final Player player) {
+    static void restoreLegacy(final Player player) {
         restore(player, MINING_FATIGUE);
         restore(player, HASTE);
     }

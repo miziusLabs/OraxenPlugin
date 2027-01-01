@@ -13,20 +13,20 @@ class PaperConfigUpdaterTest {
     private static final String SETTING = "disable-noteblock-updates";
 
     @Test
-    void enablesSettingWrittenWithCapitalOrTrailingComment() {
+    void restoresVanillaUpdatesWithCapitalOrTrailingComment() {
         List<String> updated = new ArrayList<>();
-        assertEquals("    disable-noteblock-updates: true",
-                PaperConfigUpdater.tryUpdateSetting("    disable-noteblock-updates: False", SETTING, updated));
-        assertEquals("    disable-noteblock-updates: true # set by admin",
-                PaperConfigUpdater.tryUpdateSetting("    disable-noteblock-updates: false # set by admin", SETTING, updated));
+        assertEquals("    disable-noteblock-updates: false",
+                PaperConfigUpdater.tryUpdateSetting("    disable-noteblock-updates: True", SETTING, updated));
+        assertEquals("    disable-noteblock-updates: false # set by admin",
+                PaperConfigUpdater.tryUpdateSetting("    disable-noteblock-updates: true # set by admin", SETTING, updated));
         assertEquals(List.of(SETTING, SETTING), updated);
     }
 
     @Test
-    void leavesEnabledOrUnrelatedSettingsAlone() {
+    void leavesVanillaOrUnrelatedSettingsAlone() {
         List<String> updated = new ArrayList<>();
-        assertNull(PaperConfigUpdater.tryUpdateSetting("    disable-noteblock-updates: true", SETTING, updated));
-        assertNull(PaperConfigUpdater.tryUpdateSetting("    disable-tripwire-updates: false", SETTING, updated));
+        assertNull(PaperConfigUpdater.tryUpdateSetting("    disable-noteblock-updates: false", SETTING, updated));
+        assertNull(PaperConfigUpdater.tryUpdateSetting("    disable-tripwire-updates: true", SETTING, updated));
         assertEquals(List.of(), updated);
     }
 }

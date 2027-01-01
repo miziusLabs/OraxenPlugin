@@ -1,6 +1,11 @@
 package io.th0rgal.oraxen.nms.handler.shared;
 
 import io.netty.channel.Channel;
+import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
+import net.minecraft.core.Holder;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.sounds.SoundSource;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockMechanicFactory;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
@@ -17,6 +22,9 @@ import net.minecraft.network.chat.numbers.BlankFormat;
 import net.minecraft.network.chat.numbers.NumberFormat;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import io.th0rgal.oraxen.utils.breaker.ClientSideBlockBreakSuppressor;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
@@ -93,7 +101,9 @@ final class PacketHandler {
                 } catch (ReflectiveOperationException | LinkageError exception) {
                     Logs.logWarning("Failed to render custom trident.\n" + exception.getMessage());
                 }
-                ctx.write(transform(msg, recipeBook, furnitureBeds.isEmpty() ? null : receiver(ctx)), promise);
+                boolean needsViewer = !furnitureBeds.isEmpty() || BlockModelPackets.handles(msg) || msg instanceof ClientboundBundlePacket
+                        || msg instanceof ClientboundUpdateAttributesPacket;
+                ctx.write(transform(msg, recipeBook, needsViewer ? receiver(ctx) : null), promise);
             }
 
             @Override
@@ -157,10 +167,39 @@ final class PacketHandler {
                 (id, tracked) -> tracked.getUUID().equals(entity.getUniqueId()) ? null : tracked);
     }
 
+    // A concurrent attribute sync must not restart client prediction during a server-timed break.
+    private static Object suppressMiningSpeed(ClientboundUpdateAttributesPacket packet) {
+        var speed = Attributes.BLOCK_BREAK_SPEED;
+        if (packet.getValues().stream().noneMatch(value -> value.attribute().equals(speed))) return packet;
+        var copy = new ClientboundUpdateAttributesPacket(packet.getEntityId(), java.util.List.of());
+        for (var value : packet.getValues()) {
+            copy.getValues().add(value.attribute().equals(speed)
+                    ? new ClientboundUpdateAttributesPacket.AttributeSnapshot(speed, 0.0D, java.util.List.of())
+                    : value);
+        }
+        return copy;
+    }
+
     private Object transform(Object packet, RecipeBookDisplays recipeBook, ServerPlayer receiver) {
         try {
+            if (packet instanceof ClientboundSoundPacket sound) {
+                String path = NmsAccessors.vanillaSoundPath(sound.getSound().value());
+                String alias = BlockSounds.replacement(path);
+                // Movement listeners supply the sound for the block under the entity.
+                if (alias == null || (sound.getSource() != SoundSource.BLOCKS &&
+                        (path.endsWith(".step") || path.endsWith(".fall")))) return sound;
+                return new ClientboundSoundPacket(Holder.direct(NmsAccessors.createSoundEvent(alias)), sound.getSource(),
+                        sound.getX(), sound.getY(), sound.getZ(), sound.getVolume(), sound.getPitch(), sound.getSeed());
+            }
             if (packet instanceof ClientboundBundlePacket bundle) return transformBundle(bundle, recipeBook, receiver);
-            if (receiver != null) {
+            if (packet instanceof ClientboundUpdateAttributesPacket attributes && receiver != null
+                    && attributes.getEntityId() == receiver.getId()
+                    && ClientSideBlockBreakSuppressor.isSuppressed(receiver.getId()))
+                return suppressMiningSpeed(attributes);
+            if (receiver != null && BlockMechanicFactory.isEnabled()) {
+                packet = BlockModelPackets.transform(packet, receiver);
+            }
+            if (receiver != null && !furnitureBeds.isEmpty()) {
                 Object bed = furnitureBeds.transform(packet, receiver);
                 if (bed != packet) return bed;
             }

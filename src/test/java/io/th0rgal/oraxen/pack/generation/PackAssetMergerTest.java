@@ -19,6 +19,30 @@ class PackAssetMergerTest {
     private static final String PATH = "assets/test/blockstates/test.json";
 
     @Test
+    void redirectKeepsImportedSoundsAndMutesTheOriginalEvent() {
+        JsonObject sounds = JsonParser.parseString("""
+                {
+                  "required.wood.step": {"sounds":["step/wood1"]},
+                  "block.wood.step": {"sounds":["extra"]},
+                  "required.stone.hit": {"sounds":["step/stone1"]},
+                  "block.stone.hit": {"replace":true,"sounds":["override"]}
+                }
+                """).getAsJsonObject();
+
+        SoundGenerator.redirectSound(sounds, "block.wood.step", "required.wood.step");
+        SoundGenerator.redirectSound(sounds, "block.stone.hit", "required.stone.hit");
+
+        assertEquals(JsonParser.parseString("""
+                {
+                  "required.wood.step": {"sounds":["step/wood1","extra"]},
+                  "required.stone.hit": {"replace":true,"sounds":["override"]},
+                  "block.wood.step": {"replace":true,"sounds":[]},
+                  "block.stone.hit": {"replace":true,"sounds":[]}
+                }
+                """), sounds);
+    }
+
+    @Test
     void disjointVariantsStayCompact() {
         JsonObject variants = new JsonObject();
         for (int instrument = 0; instrument < 31; instrument++) {

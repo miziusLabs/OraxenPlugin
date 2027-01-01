@@ -4,6 +4,7 @@ import com.jeff_media.morepersistentdatatypes.DataType;
 import io.papermc.paper.event.entity.EntityInsideBlockEvent;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenBlocks;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.api.events.chorusblock.OraxenChorusBlockInteractEvent;
 import io.th0rgal.oraxen.api.events.chorusblock.OraxenChorusBlockPlaceEvent;
@@ -76,40 +77,18 @@ public class ChorusBlockMechanicListener implements Listener {
 
 
     public static class ChorusBlockMechanicPaperListener implements Listener {
-        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onEnteringChorusPlant(EntityInsideBlockEvent event) {
-            if (event.getBlock().getType() == Material.CHORUS_PLANT)
+            if (OraxenBlocks.isOraxenChorusBlock(event.getBlock()))
                 event.setCancelled(true);
         }
     }
 
     public static class ChorusBlockMechanicPhysicsListener implements Listener {
 
-        @EventHandler(priority = EventPriority.MONITOR)
-        public void chorusPlantPhysics(BlockPhysicsEvent event) {
-            Block block = event.getBlock();
-            if (event.getChangedType() != Material.CHORUS_PLANT)
-                return;
-            if (event.getSourceBlock() == event.getBlock())
-                return;
-
-            // If this is a custom ChorusBlock, cancel the event to prevent any changes
-            if (OraxenBlocks.isOraxenChorusBlock(block)) {
-                event.setCancelled(true);
-                return;
-            }
-
-            // Only handle vanilla chorus plant updates
-            for (BlockFace f : BlockFace.values()) {
-                if (!f.isCartesian() || f == BlockFace.SELF)
-                    continue;
-                final Block changed = block.getRelative(f);
-                if (changed.getType() != Material.CHORUS_PLANT || OraxenBlocks.isOraxenChorusBlock(changed))
-                    continue;
-
-                final BlockData data = changed.getBlockData().clone();
-                SchedulerUtil.runAtLocationLater(changed.getLocation(), 1L, () -> changed.setBlockData(data, false));
-            }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onPhysics(BlockPhysicsEvent event) {
+            if (OraxenBlocks.isOraxenChorusBlock(event.getBlock())) event.setCancelled(true);
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -160,29 +139,6 @@ public class ChorusBlockMechanicListener implements Listener {
             }
         }
 
-        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-        public void onBreak(BlockBreakEvent event) {
-            final Block block = event.getBlock();
-            final Block blockAbove = block.getRelative(BlockFace.UP);
-            final Player player = event.getPlayer();
-
-            for (BlockFace face : BlockFace.values()) {
-                if (face == BlockFace.SELF && !face.isCartesian())
-                    continue;
-                if (block.getType() == Material.CHORUS_PLANT)
-                    break;
-                if (block.getRelative(face).getType() == Material.CHORUS_PLANT) {
-                    if (player.getGameMode() != GameMode.CREATIVE)
-                        block.breakNaturally(player.getInventory().getItemInMainHand(), true);
-                    else
-                        block.setType(Material.AIR);
-                    if (BlockHelpers.isReplaceable(blockAbove.getType()))
-                        blockAbove.breakNaturally(true);
-                    SchedulerUtil.runAtLocationLater(block.getLocation(), 1L,
-                            () -> fixClientsideUpdate(block.getLocation()));
-                }
-            }
-        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -581,10 +537,12 @@ public class ChorusBlockMechanicListener implements Listener {
             return false;
 
         // Store oldData in case event(s) is cancelled, set the target blockData
-        final BlockData oldData = target.getBlockData();
-        target.setBlockData(newData);
+        final var replaced = target.getState();
+        final BlockData oldData = replaced.getBlockData();
+        PlacedBlockIndex.mark(target, Material.CHORUS_PLANT, mechanic.getCustomVariation());
+        target.setBlockData(newData, false);
 
-        final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, target.getState(), placedAgainst, item,
+        final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, replaced, placedAgainst, item,
                 player, true, hand);
 
         if (!AntiGriefLib.canBuild(player, target.getLocation()))
@@ -594,6 +552,7 @@ public class ChorusBlockMechanicListener implements Listener {
 
         // Call the event and check if it is cancelled, if so reset BlockData
         if (!blockPlaceEvent.callEvent() || !blockPlaceEvent.canBuild()) {
+            PlacedBlockIndex.remove(target);
             target.setBlockData(oldData);
             return false;
         }
@@ -601,6 +560,7 @@ public class ChorusBlockMechanicListener implements Listener {
         OraxenChorusBlockPlaceEvent oraxenPlaceEvent = new OraxenChorusBlockPlaceEvent(mechanic, target, player,
                 item, hand);
         if (!oraxenPlaceEvent.callEvent()) {
+            PlacedBlockIndex.remove(target);
             target.setBlockData(oldData);
             return false;
         }

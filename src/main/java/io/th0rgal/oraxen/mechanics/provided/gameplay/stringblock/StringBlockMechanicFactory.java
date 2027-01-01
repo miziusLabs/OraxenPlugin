@@ -9,28 +9,22 @@ import io.th0rgal.oraxen.mechanics.MechanicsManager;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockMechanicFactory;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.BlockStateCodec;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.block.CustomBlockService;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.block.PlacedBlockIndex;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.stringblock.sapling.SaplingListener;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.stringblock.sapling.SaplingTask;
-import io.th0rgal.oraxen.nms.NMSHandlers;
-import io.th0rgal.oraxen.utils.PaperConfigUpdater;
 import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.bukkit.Bukkit;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Tripwire;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class StringBlockMechanicFactory extends MechanicFactory {
 
@@ -58,12 +52,12 @@ public class StringBlockMechanicFactory extends MechanicFactory {
         BLOCK_PER_VARIATION.clear();
         CustomBlockService.clearStringBlocks();
         variants = new JsonObject();
-        variants.add("east=false,west=false,south=false,north=false,attached=false,disarmed=false,powered=false", getModelJson("block/barrier"));
+
         toolTypes = section.getStringList("tool_types");
         saplingGrowthCheckDelay = section.getInt("sapling_growth_check_delay");
         sapling = false;
         customSounds = areCustomSoundsEnabled();
-        disableVanillaString = section.getBoolean("disable_vanilla_strings", true);
+        disableVanillaString = section.getBoolean("disable_vanilla_strings", false);
         this.registerListeners = registerListeners;
         enabled = false;
     }
@@ -107,7 +101,6 @@ public class StringBlockMechanicFactory extends MechanicFactory {
         CustomBlockService.clearStringBlocks();
     }
 
-
     /**
      * Attempts to set the block directly to the model and texture of an Oraxen item.
      *
@@ -116,12 +109,51 @@ public class StringBlockMechanicFactory extends MechanicFactory {
      */
     public static void setBlockModel(Block block, String itemId) {
         StringBlockMechanic stringBlockMechanic = getInstance().getMechanic(itemId);
-        block.setBlockData(createTripwireData(stringBlockMechanic.getCustomVariation()));
+        PlacedBlockIndex.mark(block, org.bukkit.Material.TRIPWIRE, stringBlockMechanic.getCustomVariation());
+        block.setBlockData(createTripwireData(stringBlockMechanic.getCustomVariation()), false);
+    }
+
+    // Power and disarming do not affect the vanilla model. Use any free state with the same connections.
+    public static BlockData vanillaModel(BlockData data) {
+        int id = getCode((Tripwire) data);
+        if (!BLOCK_PER_VARIATION.containsKey(id)) return data;
+        for (int candidate = id & 31; candidate < 128; candidate += 32) {
+            if (!BLOCK_PER_VARIATION.containsKey(candidate)) return createTripwireData(candidate);
+        }
+        return createTripwireData(0);
+    }
+
+    private static JsonObject vanillaWire(int id) {
+        // Rotate the connection mask clockwise in north, east, south, west order.
+        int mask = ((id & 8) >> 3) | ((id & 1) << 1) | (id & 4) | ((id & 2) << 2);
+        String prefix = (id & 16) == 0 ? "block/tripwire_" : "block/tripwire_attached_";
+        for (int rotation = 0; rotation < 360; rotation += 90) {
+            String suffix = switch (mask) {
+                case 0, 5 -> "ns";
+                case 1 -> "n";
+                case 3 -> "ne";
+                case 7 -> "nse";
+                case 15 -> "nsew";
+                default -> null;
+            };
+            if (suffix != null) {
+                JsonObject model = getModelJson(prefix + suffix);
+                if (rotation != 0) model.addProperty("y", rotation);
+                return model;
+            }
+            mask = (mask >> 1) | ((mask & 1) << 3);
+        }
+        throw new IllegalArgumentException("Invalid wire connections " + id);
     }
 
     private String getBlockstateContent() {
         JsonObject tripwire = new JsonObject();
-        tripwire.add("variants", variants);
+        JsonObject models = variants.deepCopy();
+        for (int id = 0; id < 128; id++) {
+            String state = getBlockstateVariantName(id);
+            if (!models.has(state)) models.add(state, vanillaWire(id));
+        }
+        tripwire.add("variants", models);
         return tripwire.toString();
     }
 
@@ -144,14 +176,8 @@ public class StringBlockMechanicFactory extends MechanicFactory {
 
         // Physics-related stuff
         MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new StringBlockMechanicListener.StringBlockMechanicPaperListener());
-        boolean tripwireUpdatesDisabled = NMSHandlers.isTripwireUpdatesDisabled();
-        if (!tripwireUpdatesDisabled)
-            MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new StringBlockMechanicListener.StringBlockMechanicPhysicsListener());
-        // Warn if Paper config is not set (auto-update happens earlier in plugin enable)
-        if (!tripwireUpdatesDisabled
-                && PaperConfigUpdater.wasBlockUpdateSettingUpdated("disable-tripwire-updates")) {
-            Logs.logWarning("Paper block-updates.disable-tripwire-updates is not enabled, restart may be required");
-        }
+        MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(),
+                new StringBlockMechanicListener.StringBlockMechanicPhysicsListener());
     }
 
     @Override

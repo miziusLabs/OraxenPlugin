@@ -42,7 +42,8 @@ public class BlockMechanicFactory extends MechanicFactory {
         stringBlockFactory = new StringBlockMechanicFactory(section, true);
         chorusBlockFactory = new ChorusBlockMechanicFactory(section, true);
         shapedBlockFactory = new ShapedBlockMechanicFactory(section, true);
-        MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new BlockMechanicListener());
+        MechanicsManager.registerListeners(OraxenPlugin.get(), getMechanicID(), new BlockMechanicListener(),
+                new PlacedBlockIndex());
         instance = this;
     }
 
