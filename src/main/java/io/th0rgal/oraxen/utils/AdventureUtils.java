@@ -44,7 +44,8 @@ public class AdventureUtils {
 
     public static final TagResolver OraxenTagResolver = TagResolver.resolver(TagResolver.standard(),
             GlyphTag.RESOLVER, ShiftTag.RESOLVER,
-            TagResolver.resolver("prefix", Tag.selfClosingInserting(MINI_MESSAGE_EMPTY.deserialize(Message.PREFIX.toString())))
+            TagResolver.resolver("prefix", (args, context) ->
+                    Tag.selfClosingInserting(MINI_MESSAGE_EMPTY.deserialize(Message.PREFIX.toString())))
     );
 
     public static final LegacyComponentSerializer LEGACY_SERIALIZER =
@@ -95,8 +96,13 @@ public class AdventureUtils {
      * a later MiniMessage deserialization instead of degrading into literal section-sign codes.
      */
     public static String parseSafePlayerInput(String message) {
+        return parseSafePlayerInput(message, null);
+    }
+
+    public static String parseSafePlayerInput(String message, Player player) {
+        MiniMessage parser = player == null ? SAFE_PLAYER_INPUT_MINI_MESSAGE : safePlayerInputMiniMessage(player);
         String miniMessage = removeBackslashes(MINI_MESSAGE.serialize(LEGACY_SERIALIZER.deserialize(message)));
-        return MINI_MESSAGE.serialize(SAFE_PLAYER_INPUT_MINI_MESSAGE.deserialize(miniMessage));
+        return MINI_MESSAGE.serialize(parser.deserialize(miniMessage));
     }
 
     public static final GsonComponentSerializer GSON_SERIALIZER = GsonComponentSerializer.gson();
@@ -178,7 +184,7 @@ public class AdventureUtils {
         try {
             return Sound.sound(Key.key(sound.trim().toLowerCase(Locale.ROOT)), source, volume, pitch);
         } catch (InvalidKeyException e) {
-            Logs.logWarning("Invalid sound key: " + sound);
+            Logs.logWarning("The sound key <blue>" + sound + "</blue> is invalid.");
             return null;
         }
     }

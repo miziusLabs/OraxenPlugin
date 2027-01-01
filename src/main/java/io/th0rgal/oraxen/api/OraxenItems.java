@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.api;
 
+import io.th0rgal.oraxen.utils.Numbers;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.configs.Message;
 import io.th0rgal.oraxen.configs.Settings;
@@ -14,7 +15,6 @@ import io.th0rgal.oraxen.pack.generation.DuplicationHandler;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -57,9 +57,9 @@ public class OraxenItems {
 
             // Test the environment for common compatibility issues before proceeding
             if (Settings.DEBUG.toBool()) {
-                Logs.logInfo("Testing server compatibility before loading items...");
-                Logs.logInfo("  Running on Paper " + VersionUtil.isPaperServer());
-                Logs.logInfo("  Minecraft version " + Bukkit.getBukkitVersion());
+                Logs.logInfo("Oraxen is testing server compatibility before loading items.");
+                Logs.logInfo("  Running on Paper <blue>" + VersionUtil.isPaperServer() + "</blue>");
+                Logs.logInfo("  Minecraft version <blue>" + Bukkit.getBukkitVersion() + "</blue>");
 
                 // Check if JukeboxPlayableComponent is available
                 try {
@@ -73,7 +73,7 @@ public class OraxenItems {
                     }
                 } catch (NoSuchMethodError | NoClassDefFoundError e) {
                     Logs.logWarning("  JukeboxPlayableComponent is not available (Missing method or class).");
-                    Logs.logWarning("  Some features will be disabled; " + e.getMessage());
+                    Logs.logWarning("  Some features will be disabled; <blue>" + e.getMessage() + "</blue>");
                 }
             }
 
@@ -93,7 +93,7 @@ public class OraxenItems {
             loadedItemsById.forEach((id, builder) -> {
                 var remainder = builder != null && builder.hasOraxenMeta() ? builder.getOraxenMeta().getCraftRemainder() : null;
                 if (remainder != null && remainder.oraxenId() != null && !loadedItemsById.containsKey(remainder.oraxenId())) {
-                    Logs.logWarning("craft_remainder for item \"" + id + "\" references unknown Oraxen item: " + remainder.oraxenId());
+                    Logs.logWarning("The craft_remainder for the item <blue>" + id + "</blue> references the unknown Oraxen item <blue>" + remainder.oraxenId() + "</blue>.");
                     builder.getOraxenMeta().setCraftRemainder(null);
                 }
             });
@@ -108,7 +108,7 @@ public class OraxenItems {
                     Collections.unmodifiableSet(new HashSet<>(loadedItems)));
         } catch (Exception e) {
             Logs.logError("Failed to load Oraxen items.");
-            Logs.logError("Error; " + e.getMessage());
+            Logs.logError("Error; <blue>" + e.getMessage() + "</blue>");
             if (Settings.DEBUG.toBool()) {
                 Logs.debug(e);
             }
@@ -131,7 +131,7 @@ public class OraxenItems {
                 } catch (Exception e) {
                     // Isolate failures per item: one broken referenced item must not abort
                     // use_remainder resolution for every remaining item.
-                    Logs.logWarning("Failed to resolve use_remainder for item \"" + entry.getKey() + "\": " + e.getMessage());
+                    Logs.logWarning("Failed to resolve use_remainder for item \"<blue>" + entry.getKey() + "</blue>\" because <blue>" + e.getMessage() + "</blue>");
                     Logs.debug(e);
                 }
             }
@@ -147,7 +147,7 @@ public class OraxenItems {
     }
 
     public static String getIdByItem(final ItemBuilder item) {
-        return item.getCustomTag(ITEM_ID, PersistentDataType.STRING);
+        return item == null ? null : item.getCustomTag(ITEM_ID, PersistentDataType.STRING);
     }
 
     public static String getIdByItem(final ItemStack item) {
@@ -159,7 +159,7 @@ public class OraxenItems {
             return null;
 
         PersistentDataContainer container = itemMeta.getPersistentDataContainer();
-        return container.isEmpty() ? null : container.get(ITEM_ID, PersistentDataType.STRING);
+        return container.has(ITEM_ID, PersistentDataType.STRING) ? container.get(ITEM_ID, PersistentDataType.STRING) : null;
     }
 
     public static boolean exists(final String itemId) {
@@ -205,20 +205,21 @@ public class OraxenItems {
             for (String line : list) {
                 String[] param = line.split(":", 2);
                 if (param.length < 2) {
-                    Logs.logWarning("Skipping item line \"" + param[0] + "\" without a \"key:value\" format.");
+                    Logs.logWarning("Skipping item line \"<blue>" + param[0] + "</blue>\" without a \"key:value\" format.");
                     continue;
                 }
                 switch (param[0].toLowerCase(Locale.ROOT)) {
                     case "type" -> {
-                        if (exists(param[1]))
-                            itemStack = getItemById(param[1]).build().clone();
+                        ItemBuilder builder = getItemById(param[1]);
+                        if (builder != null)
+                            itemStack = builder.build();
                         else
                             Message.ITEM_NOT_FOUND.log(AdventureUtils.tagResolver("item", param[1]));
                     }
                     case "amount" -> {
-                        int parsed = NumberUtils.toInt(param[1], 0);
+                        int parsed = Numbers.parseInt(param[1], 0);
                         if (parsed > 0) amount = parsed;
-                        else Logs.logWarning("Ignoring invalid item amount \"" + param[1] + "\", it must be greater than 0.");
+                        else Logs.logWarning("Ignoring invalid item amount \"<blue>" + param[1] + "</blue>\", it must be greater than 0.");
                     }
                 }
             }

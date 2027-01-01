@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.mechanics.provided.misc.food;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.compatibilities.provided.ecoitems.WrappedEcoItem;
 import io.th0rgal.oraxen.compatibilities.provided.mythiccrucible.WrappedCrucibleItem;
@@ -12,7 +13,6 @@ import io.th0rgal.oraxen.utils.PotionUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 
 import net.Indyuce.mmoitems.MMOItems;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.inventory.ItemStack;
@@ -32,6 +32,7 @@ public class FoodMechanic extends Mechanic {
     private final int hunger;
     private final int saturation;
     private ItemStack replacementItem;
+    private String replacementId;
 
     public FoodMechanic(MechanicFactory mechanicFactory, ConfigurationSection section) {
         super(mechanicFactory, section);
@@ -56,8 +57,7 @@ public class FoodMechanic extends Mechanic {
         String type = section.getName().toLowerCase(Locale.ROOT);
         PotionEffectType effectType = PotionUtils.getEffectType(type);
         if (effectType == null) {
-            Logs.logError("Invalid potion effect: " + section.getName() + ", in "
-                    + StringUtils.substringBefore(section.getCurrentPath(), ".") + "!");
+            Logs.logError("The potion effect <blue>" + section.getName() + "</blue> in <blue>" + TextParts.before(section.getCurrentPath(), ".") + "</blue> is invalid.");
             return;
         }
 
@@ -70,6 +70,7 @@ public class FoodMechanic extends Mechanic {
     }
 
     public void registerReplacement(ConfigurationSection section) {
+        replacementId = null;
         if (section.isString("minecraft_type")) {
             Material material = OraxenYaml.getMaterial(Objects.requireNonNull(section.getString("minecraft_type")));
             if (material == null) {
@@ -78,9 +79,10 @@ public class FoodMechanic extends Mechanic {
                 replacementItem = null;
             } else
                 replacementItem = new ItemStack(material);
-        } else if (section.isString("oraxen_item"))
-            replacementItem = OraxenItems.getItemById(section.getString("oraxen_item")).build();
-        else if (section.isString("crucible_item"))
+        } else if (section.isString("oraxen_item")) {
+            replacementId = section.getString("oraxen_item");
+            replacementItem = null;
+        } else if (section.isString("crucible_item"))
             replacementItem = new WrappedCrucibleItem(section.getString("crucible_item")).build();
         else if (section.isString("mmoitems_id") && section.isString("mmoitems_type"))
             replacementItem = MMOItems.plugin.getItem(section.getString("mmoitems_type"),
@@ -100,11 +102,15 @@ public class FoodMechanic extends Mechanic {
     }
 
     public boolean hasReplacement() {
-        return replacementItem != null;
+        return replacementItem != null || replacementId != null && OraxenItems.exists(replacementId);
     }
 
     public ItemStack getReplacement() {
-        return replacementItem;
+        if (replacementId != null) {
+            var builder = OraxenItems.getItemById(replacementId);
+            return builder == null ? null : builder.build();
+        }
+        return replacementItem == null ? null : replacementItem.clone();
     }
 
     public boolean hasEffects() {

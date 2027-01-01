@@ -2,6 +2,7 @@ package io.th0rgal.oraxen.pack.dispatch;
 
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.utils.SchedulerUtil;
+import io.th0rgal.oraxen.utils.VersionUtil;
 import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -9,6 +10,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
+import org.bukkit.event.player.PlayerKickEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
@@ -64,6 +66,14 @@ public class PackLoadingManager implements Listener {
         }
     }
 
+    // Folia cannot schedule a flight permission reset on another region during plugin disable.
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPlayerKick(PlayerKickEvent event) {
+        if (VersionUtil.isFoliaServer() && event.getCause() == PlayerKickEvent.Cause.FLYING_PLAYER
+                && frozenPlayers.containsKey(event.getPlayer().getUniqueId()) && Settings.DISABLE_MOVEMENT_ON_LOAD.toBool())
+            event.setCancelled(true);
+    }
+
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         release(event.getPlayer());
@@ -93,8 +103,7 @@ public class PackLoadingManager implements Listener {
     }
 
     public void shutdown() {
-        frozenPlayers.values().forEach(LoadingPlayer::restoreFlight);
-        frozenPlayers.clear();
+        frozenPlayers.values().forEach(entry -> release(entry.player));
     }
 
     private static final class LoadingPlayer {
@@ -107,6 +116,7 @@ public class PackLoadingManager implements Listener {
         }
 
         private void updateFlight(boolean disableMovement) {
+            if (VersionUtil.isFoliaServer()) return;
             if (!disableMovement) {
                 restoreFlight();
             } else if (!player.getAllowFlight()) {

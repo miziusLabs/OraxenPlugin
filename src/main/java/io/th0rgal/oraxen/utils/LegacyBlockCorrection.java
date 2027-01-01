@@ -1,6 +1,5 @@
 package io.th0rgal.oraxen.utils;
 
-import org.apache.commons.lang3.Range;
 import org.bukkit.*;
 import org.bukkit.block.Sign;
 import org.bukkit.block.Skull;
@@ -323,21 +322,21 @@ final class LegacyBlockCorrection {
     private static BlockFace getRelativeFacing(Player player) {
         double yaw = player.getLocation().getYaw();
         BlockFace face = BlockFace.SELF;
-        if (Range.between(0.0, 22.5).contains(yaw) || yaw >= 337.5 || yaw >= -22.5 && yaw <= 0.0 || yaw <= -337.5)
+        if ((yaw >= 0.0 && yaw <= 22.5) || yaw >= 337.5 || yaw >= -22.5 && yaw <= 0.0 || yaw <= -337.5)
             face = BlockFace.SOUTH;
-        else if (Range.between(22.5, 67.5).contains(yaw) || Range.between(-337.5, -292.5).contains(yaw))
+        else if ((yaw >= 22.5 && yaw <= 67.5) || (yaw >= -337.5 && yaw <= -292.5))
             face = BlockFace.WEST;
-        else if (Range.between(67.5, 112.5).contains(yaw) || Range.between(-292.5, -247.5).contains(yaw))
+        else if ((yaw >= 67.5 && yaw <= 112.5) || (yaw >= -292.5 && yaw <= -247.5))
             face = BlockFace.SOUTH_WEST;
-        else if (Range.between(112.5, 157.5).contains(yaw) || Range.between(-247.5, -202.5).contains(yaw))
+        else if ((yaw >= 112.5 && yaw <= 157.5) || (yaw >= -247.5 && yaw <= -202.5))
             face = BlockFace.NORTH_WEST;
-        else if (Range.between(157.5, 202.5).contains(yaw) || Range.between(-202.5, -157.5).contains(yaw))
+        else if ((yaw >= 157.5 && yaw <= 202.5) || (yaw >= -202.5 && yaw <= -157.5))
             face = BlockFace.NORTH;
-        else if (Range.between(202.5, 247.5).contains(yaw) || Range.between(-157.5, -112.5).contains(yaw))
+        else if ((yaw >= 202.5 && yaw <= 247.5) || (yaw >= -157.5 && yaw <= -112.5))
             face = BlockFace.NORTH_EAST;
-        else if (Range.between(247.5, 292.5).contains(yaw) || Range.between(-112.5, -67.5).contains(yaw))
+        else if ((yaw >= 247.5 && yaw <= 292.5) || (yaw >= -112.5 && yaw <= -67.5))
             face = BlockFace.EAST;
-        else if (Range.between(292.5, 337.5).contains(yaw) || Range.between(-67.5, -22.5).contains(yaw))
+        else if ((yaw >= 292.5 && yaw <= 337.5) || (yaw >= -67.5 && yaw <= -22.5))
             face = BlockFace.SOUTH_EAST;
         return face;
     }

@@ -9,7 +9,6 @@ import io.th0rgal.oraxen.configs.ConfigsManager;
 import io.th0rgal.oraxen.configs.Message;
 import io.th0rgal.oraxen.configs.ResourcesManager;
 import io.th0rgal.oraxen.configs.Settings;
-import io.th0rgal.oraxen.configs.SettingsUpdater;
 import io.th0rgal.oraxen.fonts.FontManager;
 import io.th0rgal.oraxen.hopper.OraxenHopper;
 import io.th0rgal.oraxen.introduction.IntroductionGuide;
@@ -48,7 +47,6 @@ import io.th0rgal.oraxen.utils.customarmor.CustomArmorListener;
 import io.th0rgal.oraxen.utils.inventories.InvManager;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
-import org.apache.commons.lang3.SystemUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -116,8 +114,6 @@ public class OraxenPlugin extends JavaPlugin {
         AntiGriefLib.setDebug(Settings.DEBUG.toBool());
         AntiGriefLib.init(this);
 
-        if (Settings.KEEP_UP_TO_DATE.toBool())
-            new SettingsUpdater().handleSettingsUpdate();
         initializePacketAdapter();
 
         Bukkit.getPluginManager().registerEvents(new CustomArmorListener(), this);
@@ -144,7 +140,7 @@ public class OraxenPlugin extends JavaPlugin {
         // Auto-update Paper config for block updates (noteblock, tripwire, chorus)
         var updatedSettings = PaperConfigUpdater.ensureAllBlockUpdatesDisabled();
         if (!updatedSettings.isEmpty()) {
-            Logs.logSuccess("Auto-updated paper-global.yml: enabled " + String.join(", ", updatedSettings) + " (restart required)");
+            Logs.logSuccess("The paper-global.yml settings <blue>" + String.join(", ", updatedSettings) + "</blue> were enabled automatically. A restart is required.");
         }
 
         resourcePack = new ResourcePack();
@@ -182,7 +178,7 @@ public class OraxenPlugin extends JavaPlugin {
         studioSyncService.start();
         postLoading();
         try {
-            Message.PLUGIN_LOADED.log(AdventureUtils.tagResolver("os", SystemUtils.OS_NAME + " " + SystemUtils.OS_VERSION));
+            Message.PLUGIN_LOADED.log(AdventureUtils.tagResolver("os", System.getProperty("os.name") + " " + System.getProperty("os.version")));
         } catch (Exception ignore) {
         }
         CompatibilitiesManager.enableNativeCompatibilities();
@@ -289,8 +285,11 @@ public class OraxenPlugin extends JavaPlugin {
     }
 
     public void reloadConfigs() {
-        configsManager = new ConfigsManager(this);
-        configsManager.validatesConfig();
+        ConfigsManager next = new ConfigsManager(this);
+        // On first enable, validation messages need the bundled language defaults.
+        if (configsManager == null) configsManager = next;
+        next.validatesConfig();
+        configsManager = next;
         resourceManager = new ResourcesManager(this);
         Settings.invalidateCache();
         if (updateChecker != null) updateChecker.start();
@@ -354,10 +353,8 @@ public class OraxenPlugin extends JavaPlugin {
             }
         }
         var um = uploadManager;
-        if (um != null) {
-            return um.getHostingProvider().getPackURL();
-        }
-        return null;
+        var pack = um == null ? null : um.getPublishedPack();
+        return pack == null ? null : pack.getPackURL();
     }
 
     /**
@@ -377,10 +374,8 @@ public class OraxenPlugin extends JavaPlugin {
             }
         }
         var um = uploadManager;
-        if (um != null) {
-            return um.getHostingProvider().getOriginalSHA1();
-        }
-        return null;
+        var pack = um == null ? null : um.getPublishedPack();
+        return pack == null ? null : pack.getOriginalSHA1();
     }
 
     public FontManager getFontManager() {

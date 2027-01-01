@@ -14,6 +14,10 @@ public class BukkitPackSender extends PackSender {
         this.hostingProvider = hostingProvider;
     }
 
+    public HostingProvider getPack() {
+        return hostingProvider;
+    }
+
     @Override
     @Nullable
     protected SendablePack selectPack(Supplier<Integer> protocolVersion, String target) {

@@ -62,21 +62,21 @@ public class EvolutionTask implements Runnable {
     }
 
     private void processEvolution(Entity entity, World world) {
-        Location entityLoc = entity.getLocation();
         PersistentDataContainer pdc = entity.getPersistentDataContainer();
         if (!pdc.has(EVOLUTION_KEY, PersistentDataType.INTEGER)) return;
 
-        Block blockBelow = entityLoc.getBlock().getRelative(BlockFace.DOWN);
         FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(entity);
         if (mechanic == null) return;
 
+        Location entityLoc = entity.getLocation();
         // Check farmland/farmblock requirements
-        if (mechanic.farmlandRequired && blockBelow.getType() != Material.FARMLAND) {
+        if (mechanic.farmlandRequired && entityLoc.getBlock().getRelative(BlockFace.DOWN).getType() != Material.FARMLAND) {
             OraxenFurniture.remove(entity, null);
             return;
         }
 
         if (mechanic.farmblockRequired) {
+            Block blockBelow = entityLoc.getBlock().getRelative(BlockFace.DOWN);
             NoteBlockMechanic noteMechanic = OraxenBlocks.getNoteBlockMechanic(blockBelow);
             if (noteMechanic == null || !noteMechanic.hasDryout()) {
                 OraxenFurniture.remove(entity, null);
@@ -125,15 +125,16 @@ public class EvolutionTask implements Runnable {
             lightBoostTick = currentStage.getLightBoostTick();
         }
         
-        if (currentStage.isRainBoosted() && isExposedToRain(world, entityLoc, mechanic.getBarriers(entity))) {
+        if (currentStage.isRainBoosted() && world.hasStorm()
+                && isExposedToRain(world, entityLoc, mechanic.getBarriers(entity))) {
             rainBoostTick = currentStage.getRainBoostTick();
         }
         
         // Update evolution progress
-        int evolutionStep = pdc.getOrDefault(EVOLUTION_KEY, PersistentDataType.INTEGER, 0) 
+        long evolutionStep = (long) pdc.getOrDefault(EVOLUTION_KEY, PersistentDataType.INTEGER, 0)
                            + delay + lightBoostTick + rainBoostTick;
         
-        if (evolutionStep > currentStage.getDelay()) {
+        if (evolutionStep >= currentStage.getDelay()) {
             // Ready to evolve - check probability
             if (!currentStage.bernoulliTest()) {
                 // Failed probability check, reset timer but stay at current stage
@@ -159,7 +160,7 @@ public class EvolutionTask implements Runnable {
             updateStageLight(entityLoc.getBlock(), currentStage, nextStage, mechanic);
         } else {
             // Not ready yet, update progress
-            pdc.set(EVOLUTION_KEY, PersistentDataType.INTEGER, evolutionStep);
+            pdc.set(EVOLUTION_KEY, PersistentDataType.INTEGER, (int) evolutionStep);
         }
     }
 
@@ -169,7 +170,7 @@ public class EvolutionTask implements Runnable {
     private void processLegacyEvolution(Entity entity, FurnitureMechanic mechanic, 
                                          PersistentDataContainer pdc, Location entityLoc, World world) {
         EvolvingFurniture evolution = mechanic.getEvolution();
-        if (evolution == null) return;
+        if (evolution == null || evolution.getNextStage() == null) return;
 
         int lightBoostTick = 0;
         int rainBoostTick = 0;
@@ -177,13 +178,13 @@ public class EvolutionTask implements Runnable {
         if (evolution.isLightBoosted() && entityLoc.getBlock().getLightLevel() >= evolution.getMinimumLightLevel())
             lightBoostTick = evolution.getLightBoostTick();
 
-        if (evolution.isRainBoosted() && isExposedToRain(world, entityLoc, mechanic.getBarriers(entity)))
+        if (evolution.isRainBoosted() && world.hasStorm()
+                && isExposedToRain(world, entityLoc, mechanic.getBarriers(entity)))
             rainBoostTick = evolution.getRainBoostTick();
 
-        int evolutionStep = pdc.get(EVOLUTION_KEY, PersistentDataType.INTEGER) + delay + lightBoostTick + rainBoostTick;
+        long evolutionStep = (long) pdc.get(EVOLUTION_KEY, PersistentDataType.INTEGER) + delay + lightBoostTick + rainBoostTick;
 
-        if (evolutionStep > evolution.getDelay()) {
-            if (evolution.getNextStage() == null) return;
+        if (evolutionStep >= evolution.getDelay()) {
             if (!evolution.bernoulliTest()) return;
 
             FurnitureMechanic nextMechanic = (FurnitureMechanic) furnitureFactory.getMechanic(evolution.getNextStage());
@@ -191,13 +192,12 @@ public class EvolutionTask implements Runnable {
 
             replaceWithNextStage(entity, mechanic, nextMechanic);
         } else {
-            pdc.set(EVOLUTION_KEY, PersistentDataType.INTEGER, evolutionStep);
+            pdc.set(EVOLUTION_KEY, PersistentDataType.INTEGER, (int) evolutionStep);
         }
     }
 
     // Walks down from the highest block above the furniture and only skips its own barriers
     static boolean isExposedToRain(World world, Location location, List<BlockLocation> barriers) {
-        if (!world.hasStorm()) return false;
         int baseY = location.getBlockY();
         Set<Integer> ownBarrierYs = barriers.stream().filter(barrier -> barrier.getX() == 0 && barrier.getZ() == 0)
                 .map(barrier -> baseY + barrier.getY()).collect(Collectors.toSet());

@@ -1,19 +1,18 @@
 package io.th0rgal.oraxen.commands;
 
+import com.google.common.collect.ObjectArrays;
+import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.commands.arguments.ArgumentSuggestions;
 import io.th0rgal.oraxen.commands.arguments.DoubleArgument;
 import io.th0rgal.oraxen.commands.arguments.IntegerArgument;
 import io.th0rgal.oraxen.commands.arguments.StringArgument;
 import io.th0rgal.oraxen.commands.arguments.TextArgument;
-import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.configs.Message;
+import io.th0rgal.oraxen.configs.MessageStyle;
 import io.th0rgal.oraxen.recipes.CustomRecipe;
 import io.th0rgal.oraxen.recipes.builders.*;
 import io.th0rgal.oraxen.recipes.listeners.RecipesEventsManager;
 import io.th0rgal.oraxen.utils.AdventureUtils;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
-import org.apache.commons.lang3.ArrayUtils;
 import org.bukkit.entity.Player;
 
 import java.util.List;
@@ -33,7 +32,7 @@ public class RecipesCommand {
         return new OraxenCommand("show")
                 .withPermission("oraxen.command.recipes.show")
                 .withArguments(new TextArgument("type").replaceSuggestions(ArgumentSuggestions.strings(info ->
-                        ArrayUtils.addAll(new String[]{"all"},
+                        ObjectArrays.concat("all",
                                 RecipesEventsManager.get().getPermittedRecipesName(info.sender()))))
                 )
                 .executes((sender, args) -> {
@@ -216,15 +215,15 @@ public class RecipesCommand {
                         final String permission = (String) args.getOptional("permission").orElse("");
                         final List<String> missing = recipe.getMissingIngredients();
                         if (!missing.isEmpty()) {
-                            AdventureUtils.sendMessage(sender, Component.text(
-                                    "Cannot save recipe \"" + name + "\", missing: " + String.join(", ", missing),
-                                    NamedTextColor.RED));
+                            AdventureUtils.sendMessage(sender, MessageStyle.ERROR.prefixed(
+                                    "The recipe <name> cannot be saved because <missing> could not be found.",
+                                    MessageStyle.value("name", name), MessageStyle.value("missing", String.join(", ", missing))));
                             return;
                         }
                         if (!recipe.saveRecipe(name, permission)) {
-                            AdventureUtils.sendMessage(sender, Component.text(
-                                    "Failed to save recipe \"" + name + "\". Check the server logs and try again.",
-                                    NamedTextColor.RED));
+                            AdventureUtils.sendMessage(sender, MessageStyle.ERROR.prefixed(
+                                    "The recipe <name> could not be saved.",
+                                    MessageStyle.value("name", name)));
                             return;
                         }
                         Message.RECIPE_SAVE.send(sender, AdventureUtils.tagResolver("name", name));

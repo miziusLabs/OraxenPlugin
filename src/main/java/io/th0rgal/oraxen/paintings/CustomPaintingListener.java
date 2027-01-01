@@ -31,6 +31,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDropItemEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.hanging.HangingBreakEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -84,6 +85,8 @@ public class CustomPaintingListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPaintingBreak(HangingBreakEvent event) {
+        if (event instanceof HangingBreakByEntityEvent broken && broken.getRemover() instanceof Player player
+                && player.getGameMode() == GameMode.CREATIVE) return;
         if (!(event.getEntity() instanceof Painting painting)) return;
 
         ItemStack storedItem = getRestoredPaintingItem(painting);
@@ -158,7 +161,7 @@ public class CustomPaintingListener implements Listener {
         try {
             variantKey = parsePaintingVariantKey(paintingVariant);
         } catch (IllegalArgumentException exception) {
-            Logs.logWarning("Invalid painting_variant '" + paintingVariant + "'");
+            Logs.logWarning("Invalid painting_variant '<blue>" + paintingVariant + "</blue>'");
             Logs.debug(exception);
             return null;
         }
@@ -167,10 +170,10 @@ public class CustomPaintingListener implements Listener {
             Registry<Art> paintingRegistry = RegistryAccess.registryAccess()
                     .getRegistry(RegistryKey.PAINTING_VARIANT);
             Art art = paintingRegistry.get(variantKey);
-            if (art == null) Logs.logWarning("Unknown painting_variant '" + paintingVariant + "'");
+            if (art == null) Logs.logWarning("Unknown painting_variant '<blue>" + paintingVariant + "</blue>'");
             return art;
         } catch (Exception exception) {
-            Logs.logWarning("Failed to resolve painting_variant '" + paintingVariant + "'");
+            Logs.logWarning("Failed to resolve painting_variant '<blue>" + paintingVariant + "</blue>'");
             Logs.debug(exception);
             return null;
         }

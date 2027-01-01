@@ -25,6 +25,17 @@ public final class CustomModelDataHelper {
     private CustomModelDataHelper() {
     }
 
+    public static void copyIfAbsent(ItemMeta source, ItemMeta target) {
+        if (MODERN_API == null) {
+            if (!target.hasCustomModelData() && source.hasCustomModelData()) target.setCustomModelData(source.getCustomModelData());
+            return;
+        }
+        ComponentData data = getComponentData(target);
+        if (data != null && !data.isEmpty()) return;
+        Object original = MODERN_API.getComponent(source);
+        if (original != null && !MODERN_API.read(original).isEmpty()) MODERN_API.setComponent(target, original);
+    }
+
     public static boolean hasCustomModelData(@NotNull ItemMeta itemMeta) {
         if (MODERN_API == null)
             return itemMeta.hasCustomModelData();

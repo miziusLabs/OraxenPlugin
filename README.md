@@ -215,6 +215,10 @@ sounds:
 ## Building
 See https://docs.oraxen.com/developers/compiling.
 
+For a smaller release jar, install AdvanceCOMP and make sure `advzip` is on your `PATH`. Run `./scripts/release.sh` in Bash or `.\scripts\release.ps1` in PowerShell.
+
+The release script spends extra time compressing a copy of the plugin with Zopfli. It writes `build/release/oraxen-<version>.jar` and leaves the Gradle jar in `build/libs` unchanged.
+
 ## Contributing
 See https://docs.oraxen.com/developers/contributing.
 

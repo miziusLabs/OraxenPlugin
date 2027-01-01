@@ -1,12 +1,11 @@
 package io.th0rgal.oraxen.utils.drops;
 
 import io.th0rgal.oraxen.api.OraxenItems;
-import io.th0rgal.oraxen.api.OraxenFurniture;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureAppearance;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.mechanics.provided.misc.itemtype.ItemTypeMechanic;
 import io.th0rgal.oraxen.mechanics.provided.misc.itemtype.ItemTypeMechanicFactory;
 import io.th0rgal.oraxen.utils.BlockHelpers;
-import io.th0rgal.oraxen.utils.ItemUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import io.th0rgal.oraxen.utils.wrappers.EnchantmentWrapper;
 import org.bukkit.Location;
@@ -49,7 +48,7 @@ public class Drop {
                     .max()
                     .orElse(0.0D);
             double maxFortuneMultiplier = MAX_DROP_LEVEL_FORTUNE_MULTIPLIER * (1.0D + maxLootFortuneBonus * 3.0D);
-            Logs.logWarning("Drop config for " + sourceID + " uses both drop-level fortune and loot-level fortune; both bonuses will apply. With Fortune III this can multiply a loot amount by up to " + maxFortuneMultiplier + "x.");
+            Logs.logWarning("Drop config for <blue>" + sourceID + "</blue> uses both drop-level fortune and loot-level fortune; both bonuses will apply. With Fortune III this can multiply a loot amount by up to <blue>" + maxFortuneMultiplier + "</blue>x.");
         }
         return new Drop(toolTypes, loots, dropSection.getBoolean("silktouch"),
                 fortune, sourceID,
@@ -59,7 +58,7 @@ public class Drop {
     public Drop(List<String> hierarchy, List<Loot> loots, boolean silktouch, boolean fortune, String sourceID,
                 String minimalType, List<String> bestTools) {
         this.hierarchy = hierarchy;
-        this.loots = loots;
+        this.loots = new ArrayList<>(loots);
         this.silktouch = silktouch;
         this.fortune = fortune;
         this.sourceID = sourceID;
@@ -68,7 +67,7 @@ public class Drop {
     }
 
     public Drop(List<Loot> loots, boolean silktouch, boolean fortune, String sourceID) {
-        this.loots = loots;
+        this.loots = new ArrayList<>(loots);
         this.silktouch = silktouch;
         this.fortune = fortune;
         this.sourceID = sourceID;
@@ -157,6 +156,7 @@ public class Drop {
     }
 
     public Drop setLoots(List<Loot> loots) {
+        if (this.loots == loots) return this;
         this.loots.clear();
         this.loots.addAll(loots);
         return this;
@@ -166,9 +166,11 @@ public class Drop {
         if (!canDrop(itemInHand) || !location.isWorldLoaded() || !location.isChunkLoaded()) return;
 
         if (sourceID != null && silktouch
-                && itemInHand.hasItemMeta()
+                && itemInHand != null && itemInHand.hasItemMeta()
                 && itemInHand.getItemMeta().hasEnchant(EnchantmentWrapper.SILK_TOUCH)) {
-            ItemStack baseItem = OraxenItems.getItemById(sourceID).build();
+            var builder = OraxenItems.getItemById(sourceID);
+            if (builder == null) return;
+            ItemStack baseItem = builder.build();
             location.getWorld().dropItemNaturally(BlockHelpers.toCenterBlockLocation(location), baseItem);
         } else dropLoot(loots, location, getFortuneMultiplier(itemInHand), itemInHand);
     }
@@ -176,43 +178,25 @@ public class Drop {
     public void furnitureSpawns(Entity baseEntity, ItemStack itemInHand) {
         if (sourceID == null || sourceID.isEmpty()) return;
 
-        ItemStack baseItem = OraxenItems.getItemById(sourceID).build();
+        var builder = OraxenItems.getItemById(sourceID);
+        if (builder == null) return;
+        ItemStack baseItem = builder.build();
         Location location = baseEntity.getLocation().toBlockLocation();
-        ItemStack placedItem = FurnitureMechanic.getFurnitureItem(baseEntity);
-        ItemStack furnitureItem = sourceID.equals(OraxenItems.getIdByItem(placedItem)) ? placedItem : baseItem;
-        FurnitureMechanic mechanic = OraxenFurniture.getFurnitureMechanic(baseEntity);
-        boolean placementModel = furnitureItem == placedItem && mechanic != null && mechanic.getPlacementModel(baseEntity) != null;
-        ItemUtils.editItemMeta(furnitureItem, (itemMeta) -> {
-            ItemMeta baseMeta = baseItem.getItemMeta();
-            // Clear the placement's empty custom name too, so it cannot hide the item name.
-            if (baseMeta != null)
-                ItemUtils.setDisplayName(itemMeta, ItemUtils.getDisplayName(baseMeta));
-            if (placementModel) itemMeta.setItemModel(baseMeta != null && baseMeta.hasItemModel() ? baseMeta.getItemModel() : null);
-        });
+        ItemStack furnitureItem = FurnitureMechanic.getDropItem(baseEntity, sourceID, baseItem);
 
         if (!canDrop(itemInHand) || !location.isWorldLoaded()) return;
         assert location.getWorld() != null;
 
-        if (silktouch && itemInHand.hasItemMeta() && itemInHand.getItemMeta().hasEnchant(EnchantmentWrapper.SILK_TOUCH)) {
-            location.getWorld().dropItemNaturally(BlockHelpers.toCenterBlockLocation(location), baseItem);
+        if (silktouch && itemInHand != null && itemInHand.hasItemMeta() && itemInHand.getItemMeta().hasEnchant(EnchantmentWrapper.SILK_TOUCH)) {
+            location.getWorld().dropItemNaturally(BlockHelpers.toCenterBlockLocation(location), furnitureItem);
         } else {
-            // Drop all the items that aren't the furniture item
-            dropLoot(loots.stream().filter(loot -> {
-                ItemStack lootItem = loot.getItemStack();
-                if (lootItem == null) return false;
-                String lootItemId = OraxenItems.getIdByItem(lootItem);
-                return !lootItem.isSimilar(baseItem) && !sourceID.equals(lootItemId);
-            }).toList(), location, getFortuneMultiplier(itemInHand), itemInHand);
-            // Filter loots down to only the furniture item and drop the item in the actual Furniture to preseve color etc.
-            dropLoot(loots.stream()
-                    .filter(loot -> {
-                        ItemStack lootItem = loot.getItemStack();
-                        if (lootItem == null) return false;
-                        String lootItemId = OraxenItems.getIdByItem(lootItem);
-                        return lootItem.isSimilar(baseItem) || sourceID.equals(lootItemId);
-                    })
-                    .map(loot -> loot.withItem(sourceID, furnitureItem))
-                    .toList(), location, getFortuneMultiplier(itemInHand), itemInHand);
+            int multiplier = getFortuneMultiplier(itemInHand);
+            for (Loot loot : loots) {
+                ItemStack template = loot.resolveTemplate();
+                if (template == null) continue;
+                boolean furniture = sourceID.equals(OraxenItems.getIdByItem(template)) || template.isSimilar(baseItem);
+                loot.withItem(sourceID, furniture ? furnitureItem : template).dropNaturally(location, multiplier, itemInHand);
+            }
         }
     }
 

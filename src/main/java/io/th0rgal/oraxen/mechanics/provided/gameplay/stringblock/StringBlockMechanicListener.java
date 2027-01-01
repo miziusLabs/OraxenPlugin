@@ -10,7 +10,6 @@ import io.th0rgal.oraxen.mechanics.provided.gameplay.limitedplacing.LimitedPlaci
 import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
 import io.th0rgal.oraxen.utils.*;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
-import org.apache.commons.lang3.Range;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -564,7 +563,9 @@ public class StringBlockMechanicListener implements Listener {
                 return;
             mechanic = mechanicBelow;
         }
-        ItemStack item = OraxenItems.getItemById(mechanic.getItemID()).build();
+        var builder = OraxenItems.getItemById(mechanic.getItemID());
+        if (builder == null) return;
+        ItemStack item = builder.build();
         for (int i = 0; i <= 8; i++) {
             ItemStack hotbarItem = player.getInventory().getItem(i);
             if (hotbarItem == null)
@@ -661,11 +662,9 @@ public class StringBlockMechanicListener implements Listener {
         final BlockPlaceEvent blockPlaceEvent = new BlockPlaceEvent(target, target.getState(), placedAgainst, item,
                 player, true, hand);
 
-        Range<Integer> worldHeightRange = Range.between(target.getWorld().getMinHeight(),
-                target.getWorld().getMaxHeight() - 1);
         if (mechanic != null && mechanic.isTall()) {
             if (!BlockHelpers.isReplaceable(blockAbove.getType())
-                    || !worldHeightRange.contains(blockAbove.getY()))
+                    || !BlockHelpers.isInBuildHeight(blockAbove))
                 blockPlaceEvent.setCancelled(true);
             else
                 blockAbove.setType(Material.TRIPWIRE);
@@ -674,7 +673,7 @@ public class StringBlockMechanicListener implements Listener {
             blockPlaceEvent.setCancelled(true);
         // if (player.getGameMode() == GameMode.ADVENTURE)
         // blockPlaceEvent.setCancelled(true);
-        if (!worldHeightRange.contains(target.getY()))
+        if (!BlockHelpers.isInBuildHeight(target))
             blockPlaceEvent.setCancelled(true);
 
         // Call the event and check if it is cancelled, if so reset BlockData
@@ -686,8 +685,6 @@ public class StringBlockMechanicListener implements Listener {
         }
 
         if (mechanic != null) {
-            OraxenBlocks.place(mechanic.getItemID(), target.getLocation());
-
             OraxenStringBlockPlaceEvent oraxenPlaceEvent = new OraxenStringBlockPlaceEvent(mechanic, target, player,
                     item, hand);
             if (!oraxenPlaceEvent.callEvent()) {
@@ -696,6 +693,7 @@ public class StringBlockMechanicListener implements Listener {
                     blockAbove.setBlockData(oldDataAbove);
                 return false;
             }
+            OraxenBlocks.place(mechanic.getItemID(), target.getLocation());
             if (mechanic.isStorage()) mechanic.getStorage().loadStorageContent(target, item);
 
             // Handle falling blocks

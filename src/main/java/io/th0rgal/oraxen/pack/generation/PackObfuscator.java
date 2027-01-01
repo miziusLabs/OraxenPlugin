@@ -104,8 +104,7 @@ public final class PackObfuscator {
             }
 
             if (logSummary) {
-                Logs.logInfo("Obfuscated resource pack keys: " + modelKeys.size() + " models, "
-                        + textureKeys.size() + " textures, " + soundKeys.size() + " sounds");
+                Logs.logInfo("Resource pack keys were obfuscated for <blue>" + modelKeys.size() + "</blue> models, <blue>" + textureKeys.size() + "</blue> textures, and <blue>" + soundKeys.size() + "</blue> sounds.");
             }
         }
 
@@ -264,15 +263,15 @@ public final class PackObfuscator {
                 if (type.endsWith("single")) {
                     addAtlasSingleReference(source, "resource", namespace, keys);
                 } else if (type.endsWith("directory")) {
-                    addAtlasDirectoryReferences(source, namespace, files, keys);
+                    addAtlasDirectoryReferences(source, files, keys);
                 }
             }
         }
 
-        private void addAtlasDirectoryReferences(JsonObject source, String namespace, List<FileData> files, Set<String> keys) {
+        private void addAtlasDirectoryReferences(JsonObject source, List<FileData> files, Set<String> keys) {
             if (!source.has("source") || !source.get("source").isJsonPrimitive()) return;
             String directory = stripKnownExtension(source.get("source").getAsString());
-            String explicitNamespace = directory.contains(":") ? directory.substring(0, directory.indexOf(':')) : namespace;
+            String explicitNamespace = directory.contains(":") ? directory.substring(0, directory.indexOf(':')) : null;
             String path = directory.contains(":") ? directory.substring(directory.indexOf(':') + 1) : directory;
             for (FileData file : files) {
                 if (!isTexture(file.path)) continue;
@@ -470,7 +469,7 @@ public final class PackObfuscator {
                 String sourceType = atlasProperty(original, "type");
                 if (sourceType == null || !sourceType.endsWith("directory")) continue;
                 Map<String, String> sprites = new LinkedHashMap<>();
-                addAtlasDirectorySprites(original, namespace, sprites);
+                addAtlasDirectorySprites(original, sprites);
                 for (Map.Entry<String, String> entry : sprites.entrySet()) {
                     String obfuscated = textureKeys.get(entry.getKey());
                     if (obfuscated == null) continue;
@@ -494,10 +493,10 @@ public final class PackObfuscator {
             }
         }
 
-        private void addAtlasDirectorySprites(JsonObject source, String namespace, Map<String, String> sprites) {
+        private void addAtlasDirectorySprites(JsonObject source, Map<String, String> sprites) {
             String directory = atlasProperty(source, "source");
             if (directory == null) return;
-            String explicitNamespace = directory.contains(":") ? directory.substring(0, directory.indexOf(':')) : namespace;
+            String explicitNamespace = directory.contains(":") ? directory.substring(0, directory.indexOf(':')) : null;
             String path = directory.contains(":") ? directory.substring(directory.indexOf(':') + 1) : directory;
             String prefix = atlasProperty(source, "prefix");
             if (prefix == null) prefix = "";
@@ -505,7 +504,7 @@ public final class PackObfuscator {
                 if (!isKeyUnderDirectory(key, explicitNamespace, path)) continue;
                 String keyPath = key.substring(key.indexOf(':') + 1);
                 String relative = keyPath.equals(path) ? "" : keyPath.substring(path.length() + 1);
-                sprites.put(key, explicitNamespace + ":" + prefix + relative);
+                sprites.put(key, key.substring(0, key.indexOf(':') + 1) + prefix + relative);
             }
         }
 
@@ -526,7 +525,7 @@ public final class PackObfuscator {
             if (split < 0) return false;
             String keyNamespace = key.substring(0, split);
             String keyPath = key.substring(split + 1);
-            return keyNamespace.equals(namespace) && (keyPath.equals(directory) || keyPath.startsWith(directory + "/"));
+            return (namespace == null || keyNamespace.equals(namespace)) && (keyPath.equals(directory) || keyPath.startsWith(directory + "/"));
         }
 
         private String lookup(Map<String, String> map, String value, String namespace) {

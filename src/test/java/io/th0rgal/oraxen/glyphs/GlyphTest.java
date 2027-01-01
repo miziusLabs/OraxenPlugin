@@ -20,6 +20,13 @@ import io.th0rgal.oraxen.utils.logs.Logs;
 
 class GlyphTest {
 
+    @Test
+    void extremeShiftValuesStayWithinTheFontRange() {
+        ShiftProvider shifts = new ShiftProvider();
+        assertEquals(shifts.getMaxShift(), shifts.getShiftString(Integer.MAX_VALUE).chars().map(shifts::getAdvance).sum());
+        assertEquals(-shifts.getMaxShift(), shifts.getShiftString(Integer.MIN_VALUE).chars().map(shifts::getAdvance).sum());
+    }
+
     @AfterEach
     void resetAnimatedGlyphCodepoints() {
         AnimatedGlyph.resetCodepointCounter();
@@ -138,7 +145,7 @@ class GlyphTest {
             assertEquals(Key.key("minecraft", "default"), glyph.getTargetFont());
             assertEquals(Key.key("minecraft", "default"), glyph.getFont());
             assertEquals(Key.key("oraxen", "animations/loading"), animated.getAnimationFont());
-            logs.verify(() -> Logs.logWarning("Glyph 'static' targets reserved font 'oraxen:shift'. Using the default glyph font instead."));
+            logs.verify(() -> Logs.logWarning("Glyph '<blue>static</blue>' targets reserved font '<blue>oraxen:shift</blue>'. Using the default glyph font instead."));
         }
     }
 

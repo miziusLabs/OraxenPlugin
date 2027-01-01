@@ -4,6 +4,7 @@ import io.th0rgal.oraxen.utils.MinecraftRelease;
 import io.th0rgal.oraxen.utils.PluginUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import org.bukkit.entity.Player;
+import org.bukkit.Bukkit;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Method;
@@ -68,7 +69,7 @@ public class PlayerVersionDetector {
 
             return true;
         } catch (Exception e) {
-            Logs.logWarning("ViaVersion detected but API initialization failed: " + e.getMessage());
+            Logs.logWarning("ViaVersion detected but API initialization failed because <blue>" + e.getMessage() + "</blue>");
             return false;
         }
     }
@@ -99,10 +100,11 @@ public class PlayerVersionDetector {
      */
     @Nullable
     public static Integer getPlayerProtocolVersion(Player player) {
-        if (player == null) {
-            return null;
-        }
+        return player == null ? null : detect(player.getUniqueId(), player);
+    }
 
+    static Integer detect(UUID playerId, @Nullable Player player) {
+        if (playerId == null || Bukkit.getServer() == null) return null;
         // Ensure detector is initialized (lazy initialization)
         if (!initialized) {
             initialize();
@@ -111,25 +113,26 @@ public class PlayerVersionDetector {
         try {
             switch (detectionMethod) {
                 case VIA_VERSION:
-                    return getViaVersionProtocol(player);
+                    Integer protocol = getViaVersionProtocol(playerId, player);
+                    return protocol != null && protocol > 0 ? protocol : null;
                 default:
                     return null;
             }
         } catch (Exception e) {
-            String playerName = player.getName();
-            Logs.logWarning("Failed to detect protocol version for " + playerName + ": " + e.getMessage());
+            String playerName = player == null ? playerId.toString() : player.getName();
+            Logs.logWarning("Failed to detect protocol version for <blue>" + playerName + "</blue> because <blue>" + e.getMessage() + "</blue>");
             return null;
         }
     }
 
     @Nullable
-    private static Integer getViaVersionProtocol(Player player) throws Exception {
+    private static Integer getViaVersionProtocol(UUID playerId, Player player) throws Exception {
         if (viaApiInstance == null || viaVersionGetPlayerVersionMethod == null) {
             return null;
         }
 
         Object argument = switch (viaVersionArgType) {
-            case UUID -> player.getUniqueId();
+            case UUID -> playerId;
             case PLAYER, OBJECT -> player;
             default -> null;
         };

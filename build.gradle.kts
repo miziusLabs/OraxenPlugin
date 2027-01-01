@@ -165,7 +165,6 @@ dependencies {
         exclude("com.google.code.gson", "gson")
     }
     testImplementation(oraxenLibs.commons.io)
-    testImplementation(oraxenLibs.commons.lang3)
     testImplementation(oraxenLibs.spring.expression)
     testImplementation(oraxenLibs.janino)
     testImplementation("net.kyori:adventure-api:4.18.0")
@@ -374,6 +373,10 @@ paper {
     permissions.create("oraxen.protection.bypass") {
         description = "Bypasses protection-plugin checks performed by Oraxen"
         default = net.minecrell.pluginyml.bukkit.BukkitPluginDescription.Permission.Default.FALSE
+    }
+    permissions.create("oraxen.command.convert") {
+        description = "Allows converting offline plugin setups"
+        default = net.minecrell.pluginyml.bukkit.BukkitPluginDescription.Permission.Default.OP
     }
     permissions.create("oraxen.introduction") {
         description = "Allows the player to receive Oraxen's first-run introduction guide"

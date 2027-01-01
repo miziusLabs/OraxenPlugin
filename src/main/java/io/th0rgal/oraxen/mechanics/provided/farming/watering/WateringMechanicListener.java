@@ -16,7 +16,8 @@ import org.bukkit.block.data.Levelled;
 import org.bukkit.block.data.type.Farmland;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
+import org.bukkit.inventory.EquipmentSlot;
+import io.th0rgal.oraxen.protection.AntiGriefLib;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -33,43 +34,35 @@ public class WateringMechanicListener implements Listener {
         this.factory = factory;
     }
 
-    @EventHandler
-    public void onRefillCan(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
+    @EventHandler(ignoreCancelled = true)
+    public void onUseCan(PlayerInteractEvent event) {
         Block block = event.getClickedBlock();
-        ItemStack item = player.getInventory().getItemInMainHand();
-        String itemId = OraxenItems.getIdByItem(item);
-        WateringMechanic mechanic = (WateringMechanic) factory.getMechanic(itemId);
-        Block targetBlock = player.getTargetBlockExact(5, FluidCollisionMode.SOURCE_ONLY);
-
-        if (item.getType() == Material.AIR || factory.isNotImplementedIn(itemId) || !mechanic.isEmpty()) return;
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || block == null) return;
-
-        if (targetBlock != null && targetBlock.getType() == Material.WATER) {
-            player.getInventory().setItemInMainHand(OraxenItems.getItemById(mechanic.getFilledCanItem()).build());
-            player.getWorld().playSound(player.getLocation(), Sound.ITEM_BUCKET_FILL, 1.0f, 1.0f);
-        }
-
-        if (block.getType() == Material.WATER_CAULDRON) {
-            Levelled cauldron = (Levelled) block.getBlockData();
-            if (cauldron.getLevel() == 1) return;
-            cauldron.setLevel(cauldron.getLevel()-1);
-            block.setBlockData(cauldron);
-            player.getInventory().setItemInMainHand(OraxenItems.getItemById(mechanic.getFilledCanItem()).build());
-            player.getWorld().playSound(player.getLocation(), Sound.ITEM_BUCKET_FILL, 1.0f, 1.0f);
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onWateringFarmBlock(PlayerInteractEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK || block == null) return;
         Player player = event.getPlayer();
-        Block block = event.getClickedBlock();
-        ItemStack item = player.getInventory().getItemInMainHand();
-        String itemId = OraxenItems.getIdByItem(item);
-        WateringMechanic mechanic = (WateringMechanic) factory.getMechanic(itemId);
+        ItemStack item = event.getItem();
+        WateringMechanic mechanic = (WateringMechanic) factory.getMechanic(OraxenItems.getIdByItem(item));
+        if (mechanic == null || !AntiGriefLib.canInteract(player, block.getLocation())) return;
 
-        if (item.getType() == Material.AIR || factory.isNotImplementedIn(itemId) || !mechanic.isFilled()) return;
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || block == null) return;
+        var replacement = OraxenItems.getItemById(mechanic.isEmpty() ? mechanic.getFilledCanItem() : mechanic.getEmptyCanItem());
+        if (replacement == null) return;
+
+        if (mechanic.isEmpty()) {
+            Block source = player.getTargetBlockExact(5, FluidCollisionMode.SOURCE_ONLY);
+            if (block.getType() == Material.WATER_CAULDRON) {
+                Levelled cauldron = (Levelled) block.getBlockData();
+                if (cauldron.getLevel() == 1) block.setType(Material.CAULDRON);
+                else {
+                    cauldron.setLevel(cauldron.getLevel() - 1);
+                    block.setBlockData(cauldron);
+                }
+            } else if (source == null || source.getType() != Material.WATER
+                    || !AntiGriefLib.canInteract(player, source.getLocation())) return;
+            replaceCan(player, item, replacement.build());
+            player.getWorld().playSound(player.getLocation(), Sound.ITEM_BUCKET_FILL, 1.0f, 1.0f);
+            event.setCancelled(true);
+            return;
+        }
+        if (!mechanic.isFilled()) return;
         NoteBlockMechanic noteMechanic = OraxenBlocks.getNoteBlockMechanic(block);
         if (noteMechanic != null && noteMechanic.hasDryout() && !noteMechanic.getDryout().isMoistFarmBlock()) {
             FarmBlockDryout farmMechanic = noteMechanic.getDryout();
@@ -82,8 +75,17 @@ public class WateringMechanicListener implements Listener {
             block.setBlockData(data);
         } else return;
 
-        player.getInventory().setItemInMainHand(OraxenItems.getItemById(mechanic.getEmptyCanItem()).build());
+        event.setCancelled(true);
+        replaceCan(player, item, replacement.build());
         player.getWorld().spawnParticle(ParticleWrapper.SPLASH, block.getLocation().add(0.5, 1, 0.5), 40);
         player.getWorld().playSound(block.getLocation(), Sound.ITEM_BUCKET_EMPTY, 1.0f, 1.0f);
+    }
+
+    private void replaceCan(Player player, ItemStack stack, ItemStack replacement) {
+        if (stack.getAmount() == 1) player.getInventory().setItemInMainHand(replacement);
+        else {
+            stack.subtract();
+            player.getInventory().addItem(replacement).values().forEach(item -> player.getWorld().dropItem(player.getLocation(), item));
+        }
     }
 }

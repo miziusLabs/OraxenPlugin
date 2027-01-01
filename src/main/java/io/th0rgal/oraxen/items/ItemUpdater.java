@@ -2,7 +2,6 @@ package io.th0rgal.oraxen.items;
 
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
 import com.jeff_media.morepersistentdatatypes.DataType;
-import com.jeff_media.persistentdataserializer.PersistentDataSerializer;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenFurniture;
 import io.th0rgal.oraxen.api.OraxenItems;
@@ -530,16 +529,24 @@ public class ItemUpdater implements Listener {
         String id = OraxenItems.getIdByItem(oldItem);
         if (id == null) return oldItem;
 
-        // Oraxens Inventory adds a dumb PDC entry to items, this will remove them
-        // Done here over [ItemsView] as this method is called anyway and supports old items
-        ItemUtils.editItemMeta(oldItem, itemMeta -> {
-            itemMeta.getPersistentDataContainer().remove(IF_UUID);
-            itemMeta.getPersistentDataContainer().remove(MF_GUI);
-        });
+        // Keep the original intact so callers can detect and persist GUI tag cleanup.
+        PersistentDataContainer tags = oldItem.getItemMeta().getPersistentDataContainer();
+        if (tags.has(IF_UUID) || tags.has(MF_GUI)) {
+            ItemStack cleaned = oldItem.clone();
+            ItemUtils.editItemMeta(cleaned, meta -> {
+                meta.getPersistentDataContainer().remove(IF_UUID);
+                meta.getPersistentDataContainer().remove(MF_GUI);
+            });
+            return reconcile(cleaned, id);
+        }
+        return reconcile(oldItem, id);
+    }
 
-        Optional<ItemBuilder> optionalBuilder = OraxenItems.getOptionalItemById(id);
-        if (optionalBuilder.isEmpty() || optionalBuilder.get().getOraxenMeta().isNoUpdate()) return oldItem;
-        ItemBuilder newItemBuilder = optionalBuilder.get();
+    private static ItemStack reconcile(ItemStack oldItem, String id) {
+
+        ItemBuilder newItemBuilder = OraxenItems.getItemById(id);
+        if (newItemBuilder == null || !newItemBuilder.hasOraxenMeta() || newItemBuilder.getOraxenMeta().isNoUpdate())
+            return oldItem;
 
         // O(1) 64-bit schema fingerprint fast-path: skip full rebuild when the item already
         // matches the compiled template schema.
@@ -568,9 +575,17 @@ public class ItemUpdater implements Listener {
             PersistentDataContainer oldPdc = oldMeta.getPersistentDataContainer();
             PersistentDataContainer itemPdc = itemMeta.getPersistentDataContainer();
 
-            // Transfer over all PDC entries from oldItem to newItem
-            List<Map<?, ?>> oldPdcMap = PersistentDataSerializer.toMapList(oldPdc);
-            PersistentDataSerializer.fromMapList(oldPdcMap, itemPdc);
+            // Keep runtime data such as spell charges, but let explicit PersistentData entries win.
+            newItemBuilder.configuredTags().forEach(oldPdc::remove);
+            if (VersionUtil.atOrAbove("1.21.4")) {
+                oldPdc.copyTo(itemPdc, true);
+            } else {
+                try {
+                    itemPdc.readFromBytes(oldPdc.serializeToBytes(), false);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException("Could not copy item data", e);
+                }
+            }
 
             // If oldItem had all enchantments removed, don't restore configured enchantments
             if (oldMeta.getEnchants().isEmpty() && !newMeta.getEnchants().isEmpty()) {
@@ -585,12 +600,8 @@ public class ItemUpdater implements Listener {
                     itemMeta.addEnchant(entry.getKey(), entry.getValue(), true);
             }
 
-            if (!newItemBuilder.hasComponent("custom_model_data")) {
-                Integer cmd = CustomModelDataHelper.getCustomModelData(newMeta);
-                if (cmd == null)
-                    cmd = CustomModelDataHelper.getCustomModelData(oldMeta);
-                CustomModelDataHelper.setCustomModelData(itemMeta, cmd);
-            }
+            if (!newItemBuilder.hasComponent("custom_model_data") && !newItemBuilder.isComponentUnset("custom_model_data"))
+                CustomModelDataHelper.copyIfAbsent(oldMeta, itemMeta);
 
             // If OraxenItem has no lore, we should assume that 3rd-party plugin has added lore
             if (Settings.OVERRIDE_ITEM_LORE.toBool()) {
@@ -617,15 +628,15 @@ public class ItemUpdater implements Listener {
                 else leatherMeta.setColor(newLeatherMeta.getColor());
             }
 
-            if (itemMeta instanceof PotionMeta potionMeta && oldMeta instanceof PotionMeta oldPotionMeta) {
+            if (itemMeta instanceof PotionMeta potionMeta && !potionMeta.hasColor() && oldMeta instanceof PotionMeta oldPotionMeta) {
                 potionMeta.setColor(oldPotionMeta.getColor());
             }
 
-            if (itemMeta instanceof MapMeta mapMeta && oldMeta instanceof MapMeta oldMapMeta) {
+            if (itemMeta instanceof MapMeta mapMeta && !mapMeta.hasColor() && oldMeta instanceof MapMeta oldMapMeta) {
                 mapMeta.setColor(oldMapMeta.getColor());
             }
 
-            if (itemMeta instanceof ArmorMeta armorMeta && oldMeta instanceof ArmorMeta oldArmorMeta) {
+            if (itemMeta instanceof ArmorMeta armorMeta && !armorMeta.hasTrim() && oldMeta instanceof ArmorMeta oldArmorMeta) {
                 armorMeta.setTrim(oldArmorMeta.getTrim());
             }
 

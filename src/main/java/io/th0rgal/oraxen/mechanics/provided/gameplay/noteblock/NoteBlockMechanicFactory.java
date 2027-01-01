@@ -19,7 +19,6 @@ import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.blocksounds.BlockSounds;
 import io.th0rgal.oraxen.utils.breaker.ClientSideBlockBreakSuppressor;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.Range;
 import org.bukkit.Bukkit;
 import org.bukkit.Instrument;
 import org.bukkit.Material;
@@ -213,8 +212,8 @@ public class NoteBlockMechanicFactory extends MechanicFactory {
     public Mechanic parse(ConfigurationSection itemMechanicConfiguration) {
         enable();
         NoteBlockMechanic mechanic = new NoteBlockMechanic(this, itemMechanicConfiguration);
-        if (!Range.between(0, MAX_BLOCK_VARIATION).contains(mechanic.getCustomVariation())) {
-            Logs.logError("The custom_variation of " + mechanic.getItemID() + " is " + mechanic.getCustomVariation() + ", but must be between 0 and " + MAX_BLOCK_VARIATION + "!");
+        if (mechanic.getCustomVariation() < 0 || mechanic.getCustomVariation() > MAX_BLOCK_VARIATION) {
+            Logs.logError("The custom_variation of <blue>" + mechanic.getItemID() + "</blue> is <blue>" + mechanic.getCustomVariation() + "</blue>, but must be between 0 and <blue>" + MAX_BLOCK_VARIATION + "</blue>.");
             Logs.logWarning("The item has failed to build for now to prevent bugs and issues.");
             return null;
         }

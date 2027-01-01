@@ -1,11 +1,11 @@
 package io.th0rgal.oraxen.mechanics.provided.misc.backpack;
 
 import com.jeff_media.morepersistentdatatypes.DataType;
-import dev.triumphteam.gui.guis.Gui;
 import dev.triumphteam.gui.guis.StorageGui;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.InventoryUtils;
+import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
 import net.kyori.adventure.sound.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
@@ -44,7 +44,7 @@ public class BackpackListener implements Listener {
     // Cancels placing backpacks if the base material is a block
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onBlockPlace(final BlockPlaceEvent event) {
-        if (isBackpack(event.getPlayer().getInventory().getItemInMainHand()))
+        if (isBackpack(event.getItemInHand()))
             event.setCancelled(true);
     }
 
@@ -98,9 +98,10 @@ public class BackpackListener implements Listener {
 
     private StorageGui createGUI(BackpackMechanic mechanic, ItemStack backpack, int backpackSlot) {
         ItemMeta backpackMeta = backpack.getItemMeta();
-        if (!isBackpack(backpack) || backpackMeta == null) return null;
+        if (backpack.getAmount() > 1 || !isBackpack(backpack) || backpackMeta == null) return null;
         PersistentDataContainer pdc = backpackMeta.getPersistentDataContainer();
-        StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(mechanic.getTitle())).rows(mechanic.getRows()).create();
+        StorageGui gui = StorageMechanic.storageGui(mechanic.getTitle(), mechanic.getRows(),
+                pdc.get(BACKPACK_KEY, DataType.ITEM_STACK_ARRAY));
 
         gui.disableItemDrop();
         gui.disableItemSwap();
@@ -136,8 +137,6 @@ public class BackpackListener implements Listener {
         gui.setOpenGuiAction(event -> {
             Player player = (Player) event.getPlayer();
             openBackpacks.put(player.getUniqueId(), gui);
-            ItemStack[] contents = pdc.get(BACKPACK_KEY, DataType.ITEM_STACK_ARRAY);
-            if (contents != null) gui.getInventory().setContents(contents);
             if (mechanic.hasOpenSound())
                 AdventureUtils.playSound(player, mechanic.getOpenSound(), Sound.Source.MASTER, mechanic.getVolume(), mechanic.getPitch());
         });

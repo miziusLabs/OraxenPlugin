@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.items;
 
+import io.th0rgal.oraxen.utils.Numbers;
 import io.th0rgal.oraxen.nms.NMSHandler;
 import io.th0rgal.oraxen.nms.NMSHandlers;
 import io.th0rgal.oraxen.utils.AdventureUtils;
@@ -7,7 +8,6 @@ import io.th0rgal.oraxen.utils.MinecraftVersion;
 import io.th0rgal.oraxen.utils.OraxenYaml;
 import io.th0rgal.oraxen.utils.VersionUtil;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.bukkit.*;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.inventory.ItemStack;
@@ -54,7 +54,7 @@ public final class ItemComponents {
     private void applyItemName(final ItemBuilder item, final ConfigurationSection configSection, final String key) {
         final String name = configSection.getString(key);
         if (name == null) {
-            Logs.logWarning("Invalid non-text \"" + key + "\" value for item \"" + this.section.getName() + "\"; skipping it.");
+            Logs.logWarning("Invalid non-text \"<blue>" + key + "</blue>\" value for item \"<blue>" + this.section.getName() + "</blue>\"; skipping it.");
             return;
         }
         if (key.equals("name") && VersionUtil.atOrAbove("1.20.5"))
@@ -82,7 +82,7 @@ public final class ItemComponents {
                             && size.intValue() >= 1 && size.intValue() <= 99)
                         item.setMaxStackSize(size.intValue());
                     else
-                        Logs.logWarning("Invalid max_stack_size for item '" + section.getName() + "'. Expected an integer from 1 to 99.");
+                        Logs.logWarning("Invalid max_stack_size for item '<blue>" + section.getName() + "</blue>'. Expected an integer from 1 to 99.");
                 }
                 case "use_remainder" -> {
                     Map<String, Object> map = componentMap(value);
@@ -90,7 +90,7 @@ public final class ItemComponents {
                         try {
                             item.deferUseRemainder(ItemReference.parse(map));
                         } catch (IllegalArgumentException exception) {
-                            Logs.logWarning("Invalid use_remainder for item '" + section.getName() + "': " + exception.getMessage());
+                            Logs.logWarning("The use_remainder for the item <blue>" + section.getName() + "</blue> is invalid because <blue>" + exception.getMessage() + "</blue>.");
                         }
                     }
                     else
@@ -259,8 +259,8 @@ public final class ItemComponents {
         Map<String, Object> effect = componentMap(value);
         if (effect == null) return value;
         return Map.of("id", normalizeId(String.valueOf(id)),
-                "duration", NumberUtils.toInt(String.valueOf(effect.get("duration")), 1) * 20,
-                "amplifier", NumberUtils.toInt(String.valueOf(effect.get("amplifier")), 0),
+                "duration", Numbers.parseInt(String.valueOf(effect.get("duration")), 1) * 20,
+                "amplifier", Numbers.parseInt(String.valueOf(effect.get("amplifier")), 0),
                 "ambient", Boolean.parseBoolean(String.valueOf(effect.getOrDefault("ambient", false))),
                 "show_particles", Boolean.parseBoolean(String.valueOf(effect.getOrDefault("show_particles", true))),
                 "show_icon", Boolean.parseBoolean(String.valueOf(effect.getOrDefault("show_icon", true))));
@@ -364,7 +364,7 @@ public final class ItemComponents {
         }
         item.setDamagedOnBlockBreak(Boolean.TRUE.equals(data.get("damage_block_break")));
         item.setDamagedOnEntityHit(Boolean.TRUE.equals(data.get("damage_entity_hit")));
-        item.setDurability(Math.max(1, NumberUtils.toInt(String.valueOf(data.get("value")), 1)));
+        item.setDurability(Math.max(1, Numbers.parseInt(String.valueOf(data.get("value")), 1)));
     }
 
     private void handleLegacyComponents(final ItemBuilder item, final ConfigurationSection components) {
@@ -407,7 +407,7 @@ public final class ItemComponents {
                     jukeboxPlayable.setShowInTooltip(jukeboxSection.getBoolean("show_in_tooltip"));
                 } catch (final NoSuchMethodError e) {
                     Logs.logWarning(
-                            "Error setting jukebox show_in_tooltip: This method is not available in your server version");
+                            "The jukebox show_in_tooltip option cannot be set because this method is not available in your server version");
                     Logs.debug(e);
                 }
 
@@ -415,13 +415,13 @@ public final class ItemComponents {
                     jukeboxPlayable.setSongKey(NamespacedKey.fromString(jukeboxSection.getString("song_key", "")));
                 } catch (final NoSuchMethodError e) {
                     Logs.logWarning(
-                            "Error setting jukebox song_key: This method is not available in your server version");
+                            "The jukebox song_key option cannot be set because this method is not available in your server version");
                     Logs.debug(e);
                 }
 
                 item.setJukeboxPlayable(jukeboxPlayable);
             } catch (final Exception e) {
-                Logs.logWarning("Failed to create JukeboxPlayableComponent for item: " + section.getName());
+                Logs.logWarning("Failed to create the JukeboxPlayableComponent for the item <blue>" + section.getName() + "</blue>.");
                 Logs.debug(e);
             }
         }
@@ -432,7 +432,7 @@ public final class ItemComponents {
     private void parseFoodComponent(final ItemBuilder item, final ConfigurationSection foodSection) {
         final FoodComponent foodComponent = new ItemStack(item.getType()).getItemMeta().getFood();
         if (!(foodSection.get("nutrition") instanceof Number))
-            Logs.logWarning("Food component of item \"" + section.getName() + "\" has no valid nutrition value, using 0.");
+            Logs.logWarning("Food component of item \"<blue>" + section.getName() + "</blue>\" has no valid nutrition value, using 0.");
         foodComponent.setNutrition(Math.max(foodSection.getInt("nutrition"), 0));
         foodComponent.setSaturation(Math.max((float) foodSection.getDouble("saturation", 0.0), 0f));
         foodComponent.setCanAlwaysEat(foodSection.getBoolean("can_always_eat", false));
@@ -446,7 +446,7 @@ public final class ItemComponents {
         toolComponent.setDefaultMiningSpeed(Math.max((float) toolSection.getDouble("default_mining_speed", 1.0), 0f));
 
         for (final Map<?, ?> ruleEntry : toolSection.getMapList("rules")) {
-            final float speed = NumberUtils.toFloat(String.valueOf(ruleEntry.get("speed")), 1f);
+            final float speed = Numbers.parseFloat(String.valueOf(ruleEntry.get("speed")), 1f);
             final boolean correctForDrops = Boolean.parseBoolean(String.valueOf(ruleEntry.get("correct_for_drops")));
             final Set<Material> materials = new HashSet<>();
             final Set<Tag<Material>> tags = new HashSet<>();
@@ -459,7 +459,7 @@ public final class ItemComponents {
                     if (material.isBlock())
                         materials.add(material);
                 } catch (final Exception e) {
-                    Logs.logWarning("Error parsing rule-entry in " + section.getName());
+                    Logs.logWarning("Error parsing rule-entry in <blue>" + section.getName() + "</blue>");
                     Logs.logWarning("Malformed \"material\"-section");
                     Logs.debug(e);
                 }
@@ -476,7 +476,7 @@ public final class ItemComponents {
                             materials.add(material);
                     }
                 } catch (final Exception e) {
-                    Logs.logWarning("Error parsing rule-entry in " + section.getName());
+                    Logs.logWarning("Error parsing rule-entry in <blue>" + section.getName() + "</blue>");
                     Logs.logWarning("Malformed \"materials\"-section");
                     Logs.debug(e);
                 }
@@ -488,7 +488,7 @@ public final class ItemComponents {
                     if (tagKey != null)
                         tags.add(Bukkit.getTag(Tag.REGISTRY_BLOCKS, tagKey, Material.class));
                 } catch (final Exception e) {
-                    Logs.logWarning("Error parsing rule-entry in " + section.getName());
+                    Logs.logWarning("Error parsing rule-entry in <blue>" + section.getName() + "</blue>");
                     Logs.logWarning("Malformed \"tag\"-section");
                     Logs.debug(e);
                 }
@@ -502,7 +502,7 @@ public final class ItemComponents {
                             tags.add(Bukkit.getTag(Tag.REGISTRY_BLOCKS, tagKey, Material.class));
                     }
                 } catch (final Exception e) {
-                    Logs.logWarning("Error parsing rule-entry in " + section.getName());
+                    Logs.logWarning("Error parsing rule-entry in <blue>" + section.getName() + "</blue>");
                     Logs.logWarning("Malformed \"tags\"-section");
                     Logs.debug(e);
                 }

@@ -1,11 +1,11 @@
 package io.th0rgal.oraxen.mechanics.provided.gameplay.limitedplacing;
 
+import com.google.common.base.Joiner;
 import io.th0rgal.oraxen.api.OraxenBlocks;
 import io.th0rgal.oraxen.api.OraxenFurniture;
 import io.th0rgal.oraxen.mechanics.Mechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -66,8 +66,8 @@ public class LimitedPlacing {
         try {
             return LimitedPlacingType.valueOf(value.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            Logs.logWarning("Invalid limited_placing type " + value + " in " + section.getCurrentPath() + ", using DENY");
-            Logs.logWarning("Valid types are: " + StringUtils.join(LimitedPlacingType.values(), ", "));
+            Logs.logWarning("Invalid limited_placing type <blue>" + value + "</blue> in <blue>" + section.getCurrentPath() + "</blue>, using DENY");
+            Logs.logWarning("The valid types are <blue>" + Joiner.on(", ").join(LimitedPlacingType.values()) + "</blue>");
             return LimitedPlacingType.DENY;
         }
     }

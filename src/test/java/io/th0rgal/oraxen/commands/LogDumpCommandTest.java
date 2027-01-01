@@ -2,10 +2,17 @@ package io.th0rgal.oraxen.commands;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LogDumpCommandTest {
+
+    @Test
+    void hidesAddressesBeforeEitherUploadAndKeepsTimestamps() {
+        String log = "12:34:56 /203.0.113.1:25565 [2001:db8::1] 2001:db8:0:0:0:0:0:2";
+        assertEquals("12:34:56 /[IP]:25565 [[IP]] [IP]", LogDumpCommand.redactSensitiveLogContent(log, ""));
+    }
 
     @Test
     void redactSensitiveLogContent_redactsPackUrlAndStudioSecrets() {

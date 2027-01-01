@@ -1,7 +1,6 @@
 package io.th0rgal.oraxen.utils;
 
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.Color;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EquipmentSlot;
@@ -47,8 +46,8 @@ public class Utils {
     }
 
     private static Color warnInvalidColor(String string, @Nullable String context) {
-        Logs.logWarning("Invalid color value \"" + string + "\"" + (context != null ? " in " + context : "")
-                + ": expected \"#RRGGBB\", \"0xRRGGBB\" or \"R,G,B\". Defaulting to white.");
+        String location = context != null ? " in <blue>" + context + "</blue>" : "";
+        Logs.logWarning("The color value <blue>" + string + "</blue>" + location + " is invalid. Expected \"#RRGGBB\", \"0xRRGGBB\" or \"R,G,B\". Using white.");
         return Color.WHITE;
     }
 
@@ -69,13 +68,13 @@ public class Utils {
     public static IntegerRange parseToRange(String string, IntegerRange integerRange) {
         int minAmount, maxAmount;
         try {
-            minAmount = Integer.parseInt(StringUtils.substringBefore(string, ".."));
+            minAmount = Integer.parseInt(TextParts.before(string, ".."));
         } catch (NumberFormatException e) {
             minAmount = integerRange.getLowerBound();
         }
 
         try {
-            maxAmount = Integer.parseInt(StringUtils.substringAfter(string, ".."));
+            maxAmount = Integer.parseInt(TextParts.after(string, ".."));
         } catch (NumberFormatException e) {
             maxAmount = Math.max(minAmount, integerRange.getUpperBound());
         }

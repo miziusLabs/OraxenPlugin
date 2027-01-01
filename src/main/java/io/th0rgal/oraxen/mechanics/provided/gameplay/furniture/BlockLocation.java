@@ -65,10 +65,20 @@ public class BlockLocation implements ConfigurationSerializable {
     }
 
     public BlockLocation(String serializedBlockLocation) {
-        String[] values = serializedBlockLocation.split(",");
-        this.x = Integer.parseInt(values[0]);
-        this.y = Integer.parseInt(values[1]);
-        this.z = Integer.parseInt(values[2]);
+        String[] values = serializedBlockLocation.split(",", -1);
+        if (values.length != 3) throw new IllegalArgumentException("Expected x,y,z");
+        this.x = Integer.parseInt(values[0].trim());
+        this.y = Integer.parseInt(values[1].trim());
+        this.z = Integer.parseInt(values[2].trim());
+    }
+
+    static BlockLocation parseOrNull(String value) {
+        if (value == null) return null;
+        try {
+            return new BlockLocation(value);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     public BlockLocation(Map<String, Integer> coordinatesMap) {

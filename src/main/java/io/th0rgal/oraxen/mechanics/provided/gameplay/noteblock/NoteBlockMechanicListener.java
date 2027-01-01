@@ -11,7 +11,6 @@ import io.th0rgal.oraxen.mechanics.provided.gameplay.storage.StorageMechanic;
 import io.th0rgal.oraxen.nms.NMSHandlers;
 import io.th0rgal.oraxen.utils.*;
 import io.th0rgal.oraxen.protection.AntiGriefLib;
-import org.apache.commons.lang3.Range;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -90,7 +89,10 @@ public class NoteBlockMechanicListener implements Listener {
             if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
                 mechanic = mechanic.getDirectional().getParentMechanic();
 
-            ItemStack itemStack = OraxenItems.getItemById(mechanic.getItemID()).build();
+            if (mechanic == null) return;
+            var builder = OraxenItems.getItemById(mechanic.getItemID());
+            if (builder == null) return;
+            ItemStack itemStack = builder.build();
             fallingBlock.setDropItem(false);
             fallingBlock.getWorld().dropItemNaturally(fallingBlock.getLocation(), itemStack);
         }
@@ -460,11 +462,11 @@ public class NoteBlockMechanicListener implements Listener {
             NoteBlockMechanic mechanic = OraxenBlocks.getNoteBlockMechanic(block);
             if (mechanic == null) return;
 
-            ItemStack item;
-            if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
-                item = OraxenItems.getItemById(mechanic.getDirectional().getParentBlock()).build();
-            else
-                item = OraxenItems.getItemById(mechanic.getItemID()).build();
+            String id = mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock()
+                    ? mechanic.getDirectional().getParentBlock() : mechanic.getItemID();
+            var builder = OraxenItems.getItemById(id);
+            if (builder == null) return;
+            ItemStack item = builder.build();
             for (int i = 0; i <= 8; i++) {
                 if (player.getInventory().getItem(i) == null) continue;
                 if (Objects.equals(OraxenItems.getIdByItem(player.getInventory().getItem(i)), OraxenItems.getIdByItem(item))) {
@@ -522,7 +524,7 @@ public class NoteBlockMechanicListener implements Listener {
                 blockPlaceEvent.setCancelled(true);
             if (BlockHelpers.isStandingInside(player, target) || !AntiGriefLib.canBuild(player, target.getLocation()))
                 blockPlaceEvent.setCancelled(true);
-            if (!Range.between(target.getWorld().getMinHeight(), target.getWorld().getMaxHeight() - 1).contains(target.getY()))
+            if (!BlockHelpers.isInBuildHeight(target))
                 blockPlaceEvent.setCancelled(true);
             if (Tag.WOODEN_DOORS.isTagged(material) && (!target.canPlace(newData) || !target.getRelative(BlockFace.UP).isEmpty()))
                 blockPlaceEvent.setCancelled(true);
@@ -539,13 +541,12 @@ public class NoteBlockMechanicListener implements Listener {
         // This method is run for placing on custom blocks aswell, so this should not be called for vanilla blocks
         if (targetOraxen != null) {
 
-            OraxenBlocks.place(targetOraxen.getItemID(), target.getLocation());
-
             OraxenNoteBlockPlaceEvent oraxenPlaceEvent = new OraxenNoteBlockPlaceEvent(targetOraxen, target, player, item, hand);
             if (!oraxenPlaceEvent.callEvent()) {
                 target.setBlockData(oldData);
                 return false;
             }
+            OraxenBlocks.place(targetOraxen.getItemID(), target.getLocation());
             if (targetOraxen.isStorage()) targetOraxen.getStorage().loadStorageContent(target, item);
 
             if (targetOraxen.isFalling() && target.getRelative(BlockFace.DOWN).getType().isAir()) {

@@ -5,8 +5,6 @@ import io.th0rgal.oraxen.utils.drops.Drop;
 import org.bukkit.configuration.ConfigurationSection;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Random;
 
 /**
  * Represents a single growth stage in a multi-stage plant/furniture evolution.
@@ -18,9 +16,8 @@ public class GrowthStage {
     private final Drop drop;                 // Stage-specific drops
     private final int light;                 // Light level for this stage (-1 = inherit from mechanic)
     
-    // Evolution settings (null = final stage, no further evolution)
-    private final int delay;
-    private final double probability;
+    // Evolution settings
+    private final GrowthTiming timing;
     private final boolean lightBoost;
     private final int minimumLightLevel;
     private final int lightBoostTick;
@@ -28,9 +25,7 @@ public class GrowthStage {
     private final int rainBoostTick;
     private final boolean boneMeal;
     private final int boneMealChance;
-    
-    private final Random random = new Random();
-    
+
     /**
      * Creates a growth stage from a configuration section.
      * 
@@ -54,8 +49,7 @@ public class GrowthStage {
         // Parse evolution settings
         ConfigurationSection evoSection = section.getConfigurationSection("evolution");
         if (evoSection != null) {
-            this.delay = evoSection.getInt("delay", 10000);
-            this.probability = evoSection.getDouble("probability", 1.0);
+            this.timing = GrowthTiming.read(evoSection, 10000, parentItemId);
             
             // Light boost
             if (evoSection.isConfigurationSection("light_boost")) {
@@ -101,8 +95,7 @@ public class GrowthStage {
             }
         } else {
             // No evolution = final stage
-            this.delay = 0;
-            this.probability = 0;
+            this.timing = new GrowthTiming(0, 0);
             this.lightBoost = false;
             this.minimumLightLevel = 0;
             this.lightBoostTick = 0;
@@ -139,14 +132,14 @@ public class GrowthStage {
      * @return Whether this stage has evolution settings (can evolve to next stage)
      */
     public boolean hasEvolution() {
-        return delay > 0;
+        return timing.delay() > 0;
     }
     
     /**
      * @return The delay in ticks before evolution check
      */
     public int getDelay() {
-        return delay;
+        return timing.delay();
     }
     
     /**
@@ -203,9 +196,6 @@ public class GrowthStage {
      * @return true if the evolution should proceed
      */
     public boolean bernoulliTest() {
-        if (probability >= 1.0) return true;
-        if (probability <= 0.0) return false;
-        return random.nextDouble() < probability;
+        return timing.succeeds();
     }
 }
-

@@ -1,5 +1,6 @@
 package io.th0rgal.oraxen.pack.generation;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -12,7 +13,6 @@ import io.th0rgal.oraxen.pack.generation.AtlasDependencyResolver.TextureRef;
 import io.th0rgal.oraxen.utils.PlatformCapabilities;
 import io.th0rgal.oraxen.utils.VirtualFile;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -65,7 +65,7 @@ public class AtlasGenerator {
             for (VirtualFile vf : output) {
                 String p = vf.getPath();
                 if (p.endsWith(".png") && malformedTextures.stream().anyMatch(p::startsWith)) {
-                    Logs.logWarning("Excluding malformed texture from atlas-file: <gold>" + p);
+                    Logs.logWarning("The malformed texture <blue>" + p + "</blue> was excluded from the atlas file.");
                 }
             }
         }
@@ -145,7 +145,7 @@ public class AtlasGenerator {
         for (TextureRef ref : sorted) {
             JsonObject entry = new JsonObject();
             if (directoryMode && !forceSingleEntryTextures.contains(ref) && ref.path().contains("/")) {
-                String dir = StringUtils.substringBeforeLast(ref.path(), "/");
+                String dir = TextParts.beforeLast(ref.path(), "/");
                 entry.addProperty("type", "directory");
                 entry.addProperty("source", dir);
                 entry.addProperty("prefix", dir + "/");
@@ -175,7 +175,7 @@ public class AtlasGenerator {
             if (!obj.has("source")) continue;
             String parentDir = obj.get("source").getAsString();
             while (parentDir.contains("/")) {
-                parentDir = StringUtils.substringBeforeLast(parentDir, "/");
+                parentDir = TextParts.beforeLast(parentDir, "/");
                 JsonObject parentObject = new JsonObject();
                 parentObject.addProperty("type", "directory");
                 parentObject.addProperty("source", parentDir);

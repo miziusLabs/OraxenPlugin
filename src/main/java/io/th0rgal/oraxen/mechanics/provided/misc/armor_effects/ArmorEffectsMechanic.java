@@ -1,11 +1,11 @@
 package io.th0rgal.oraxen.mechanics.provided.misc.armor_effects;
 
+import io.th0rgal.oraxen.utils.TextParts;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.mechanics.Mechanic;
 import io.th0rgal.oraxen.mechanics.MechanicFactory;
 import io.th0rgal.oraxen.utils.PotionUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
-import org.apache.commons.lang3.StringUtils;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -33,7 +33,7 @@ public class ArmorEffectsMechanic extends Mechanic {
         String type = section.getName().toLowerCase(Locale.ROOT);
         PotionEffectType effectType = PotionUtils.getEffectType(type);
         if (effectType == null) {
-            Logs.logError("Invalid potion effect: " + section.getName() + ", in " + StringUtils.substringBefore(section.getCurrentPath(), ".") + "!");
+            Logs.logError("The potion effect <blue>" + section.getName() + "</blue> in <blue>" + TextParts.before(section.getCurrentPath(), ".") + "</blue> is invalid.");
             return;
         }
 
@@ -76,7 +76,8 @@ public class ArmorEffectsMechanic extends Mechanic {
     private static boolean isSameArmorType(ItemStack firstItem, ItemStack secondItem) {
         String firstItemId = OraxenItems.getIdByItem(firstItem);
         String secondItemId = OraxenItems.getIdByItem(secondItem);
-        return StringUtils.substringBeforeLast(firstItemId, "_")
-                .equals(StringUtils.substringBeforeLast(secondItemId, "_"));
+        if (firstItemId == null || secondItemId == null) return false;
+        return TextParts.beforeLast(firstItemId, "_")
+                .equals(TextParts.beforeLast(secondItemId, "_"));
     }
 }

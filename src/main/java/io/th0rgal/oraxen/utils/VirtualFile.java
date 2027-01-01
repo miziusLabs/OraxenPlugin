@@ -6,7 +6,6 @@ import com.google.gson.JsonParser;
 import io.th0rgal.oraxen.utils.logs.Logs;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.lang3.SystemUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -24,7 +23,7 @@ public class VirtualFile implements Comparable<VirtualFile> {
     private Supplier<InputStream> inputStreamSupplier;
 
     public VirtualFile(String parentFolder, String name, InputStream inputStream) {
-        parentFolder = SystemUtils.IS_OS_WINDOWS
+        parentFolder = java.io.File.separatorChar == '\\'
                 ? parentFolder.replace("\\", "/")
                 : parentFolder;
         this.parentFolder = parentFolder.endsWith("/")
@@ -43,7 +42,7 @@ public class VirtualFile implements Comparable<VirtualFile> {
         try {
             return inputStreamSupplier != null ? inputStreamSupplier.get() : inputStream;
         } catch (UncheckedIOException exception) {
-            Logs.logWarning("Failed to open " + getPath() + ": " + exception.getMessage());
+            Logs.logWarning("Failed to open <blue>" + getPath() + "</blue> because <blue>" + exception.getMessage() + "</blue>");
             return null;
         }
     }
@@ -72,7 +71,7 @@ public class VirtualFile implements Comparable<VirtualFile> {
             return;
         }
         String newParent = newPath.substring(0, lastSlash);
-        this.parentFolder = SystemUtils.IS_OS_WINDOWS
+        this.parentFolder = java.io.File.separatorChar == '\\'
                 ? newParent.replace("\\", "/")
                 : newParent;
         this.name = newPath.substring(lastSlash + 1);
@@ -91,7 +90,7 @@ public class VirtualFile implements Comparable<VirtualFile> {
                 inputStream = new ByteArrayInputStream(fontContent.getBytes(StandardCharsets.UTF_8));
             return JsonParser.parseString(fontContent);
         } catch (Exception e) {
-            Logs.logError(FilenameUtils.getName(getPath()) + " was empty");
+            Logs.logError("<blue>" + FilenameUtils.getName(getPath()) + "</blue> was empty");
             return null;
         }
     }

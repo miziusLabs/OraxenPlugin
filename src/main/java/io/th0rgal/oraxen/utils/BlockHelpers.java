@@ -43,6 +43,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class BlockHelpers {
+    public static boolean isInBuildHeight(Block block) {
+        int y = block.getY();
+        return y >= block.getWorld().getMinHeight() && y < block.getWorld().getMaxHeight();
+    }
+
 
     private static final Map<BlockPosition, Object> DIRTY_BLOCKS = new ConcurrentHashMap<>();
 

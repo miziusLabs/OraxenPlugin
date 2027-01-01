@@ -96,7 +96,9 @@ public final class RecipeIngredients {
         if (input == null) return null;
         if (input instanceof List<?>) throw new IllegalArgumentException("Recipe results cannot be alternatives");
         if (values(input).containsKey("predicates")) throw new IllegalArgumentException("Recipe results cannot have predicates");
-        return ItemReference.parse(input).build();
+        ItemReference reference = ItemReference.parse(input);
+        ItemStack result = reference.build();
+        return reference.oraxenId() == null ? result : ItemUpdater.updateItem(result);
     }
 
     private static RecipeChoice parse(Object input, boolean workbench, java.util.function.Function<String, RecipeChoice> tagResolver) {
@@ -138,13 +140,29 @@ public final class RecipeIngredients {
             if (workbench && oraxen != null && hasBackpackMechanic(oraxen.toString()))
                 base = new MatchingChoice(List.of(item), stack -> stack != null
                         && oraxen.toString().equals(OraxenItems.getIdByItem(stack)));
-            else base = new RecipeChoice.ExactChoice(oraxen == null ? item : ItemUpdater.updateItem(item));
+            else if (oraxen != null && hasInstanceId(item)) {
+                // Legacy unstackable items differ only by their per-copy UUID.
+                ItemStack expected = withoutInstanceId(item);
+                base = new MatchingChoice(List.of(item), candidate -> hasInstanceId(candidate)
+                        && expected.isSimilar(withoutInstanceId(candidate)));
+            } else base = new RecipeChoice.ExactChoice(oraxen == null ? item : ItemUpdater.updateItem(item));
         }
         if (base == null) return null;
         if (!values.containsKey("predicates")) return base;
         Predicate<ItemStack> predicate = predicates(values.get("predicates"), representatives(base));
         RecipeChoice choice = base;
         return new MatchingChoice(representatives(base), item -> choice.test(item) && predicate.test(item));
+    }
+
+    private static boolean hasInstanceId(ItemStack item) {
+        return item != null && item.hasItemMeta()
+                && item.getItemMeta().getPersistentDataContainer().has(ItemBuilder.UNSTACKABLE_KEY);
+    }
+
+    private static ItemStack withoutInstanceId(ItemStack item) {
+        ItemStack copy = item.clone();
+        copy.editMeta(meta -> meta.getPersistentDataContainer().remove(ItemBuilder.UNSTACKABLE_KEY));
+        return copy;
     }
 
     private static boolean hasBackpackMechanic(String id) {

@@ -1,8 +1,6 @@
 package io.th0rgal.oraxen.items;
 
-import io.th0rgal.oraxen.utils.CustomModelDataHelper;
 import org.bukkit.NamespacedKey;
-import org.bukkit.enchantments.Enchantment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -15,9 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -27,7 +23,7 @@ import java.util.Set;
 public final class ItemCompiler {
 
     public static final NamespacedKey SCHEMA_HASH_KEY = new NamespacedKey("oraxen", "schema_hash");
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
 
     private ItemCompiler() {
     }
@@ -45,6 +41,9 @@ public final class ItemCompiler {
             @NotNull ItemBuilder builder,
             @NotNull ItemReconciliationPolicy policy
     ) {
+        CompiledItemTemplate cached = builder.compiledTemplate();
+        if (cached != null && cached.itemId().equals(itemId) && cached.policy() == policy)
+            return cached.schemaFingerprint();
         ItemStack template = builder.build();
         return computeStackFingerprint(
                 itemId,
@@ -75,57 +74,18 @@ public final class ItemCompiler {
             feed(digest, "unset", unset);
         }
 
-        ItemMeta meta = stack.getItemMeta();
-        if (meta != null) {
-            feed(digest, "unbreakable", String.valueOf(meta.isUnbreakable()));
-            Integer cmd = CustomModelDataHelper.getCustomModelData(meta);
-            if (cmd != null) {
-                feed(digest, "cmd", cmd.toString());
-            }
-            if (meta.hasDisplayName()) {
-                feed(digest, "displayName", String.valueOf(meta.displayName()));
-            }
-            if (meta.hasLore() && meta.lore() != null) {
-                feed(digest, "lore", meta.lore().toString());
-            }
-            if (!meta.getEnchants().isEmpty()) {
-                meta.getEnchants().entrySet().stream()
-                        .sorted(Comparator.comparing(e -> e.getKey().getKey().toString()))
-                        .forEach(e -> feed(digest, "ench:" + e.getKey().getKey(), String.valueOf(e.getValue())));
-            }
-            if (meta.hasAttributeModifiers() && meta.getAttributeModifiers() != null) {
-                feed(digest, "attrs", meta.getAttributeModifiers().toString());
-            }
-            feedModernComponents(digest, meta);
+        // Hash the complete template, excluding the per-instance UUID on legacy unstackable items.
+        if (readSchemaHash(stack) != null || unstackable && stack.hasItemMeta()) {
+            stack = stack.clone();
+            stack.editMeta(meta -> {
+                meta.getPersistentDataContainer().remove(SCHEMA_HASH_KEY);
+                if (unstackable) meta.getPersistentDataContainer().remove(ItemBuilder.UNSTACKABLE_KEY);
+            });
         }
+        digest.update(stack.serializeAsBytes());
 
         byte[] hash = digest.digest();
         return ByteBuffer.wrap(hash, 0, Long.BYTES).getLong();
-    }
-
-    private static void feedModernComponents(MessageDigest digest, ItemMeta meta) {
-        try {
-            if (meta.hasItemName()) {
-                feed(digest, "itemName", String.valueOf(meta.itemName()));
-            }
-            if (meta.hasMaxStackSize()) {
-                feed(digest, "maxStack", String.valueOf(meta.getMaxStackSize()));
-            }
-            if (meta.hasEnchantmentGlintOverride()) {
-                feed(digest, "glint", String.valueOf(meta.getEnchantmentGlintOverride()));
-            }
-            if (meta.hasItemModel() && meta.getItemModel() != null) {
-                feed(digest, "itemModel", meta.getItemModel().toString());
-            }
-            if (meta.hasTooltipStyle() && meta.getTooltipStyle() != null) {
-                feed(digest, "tooltipStyle", meta.getTooltipStyle().toString());
-            }
-            if (meta.hasEquippable()) {
-                feed(digest, "equippable", String.valueOf(meta.getEquippable()));
-            }
-        } catch (NoSuchMethodError ignored) {
-            // Older server APIs without 1.20.5/1.21.2 component methods.
-        }
     }
 
     @Nullable
