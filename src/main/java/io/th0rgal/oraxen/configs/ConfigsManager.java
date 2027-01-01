@@ -953,8 +953,9 @@ public class ConfigsManager {
             }
         }
         ItemBuilder errorItem = errorResult.item();
+        Map<String, File> sources = new HashMap<>();
         for (File file : getItemFiles())
-            parseMap.put(file, parseItemConfig(file, errorItem));
+            parseMap.put(file, parseItemConfig(file, errorItem, sources));
         return parseMap;
     }
 
@@ -1085,8 +1086,19 @@ public class ConfigsManager {
     }
 
     public Map<String, ItemBuilder> parseItemConfig(File itemFile, ItemBuilder errorItem) {
+        return parseItemConfig(itemFile, errorItem, new HashMap<>());
+    }
+
+    private Map<String, ItemBuilder> parseItemConfig(File itemFile, ItemBuilder errorItem, Map<String, File> sources) {
         YamlConfiguration config = OraxenYaml.loadConfiguration(itemFile);
         Map<String, ItemLoader> parseMap = parseItemLoaders(config);
+        // Match ID lookup before a duplicate can register mechanics for the wrong item.
+        parseMap.keySet().removeIf(id -> {
+            File first = sources.putIfAbsent(id, itemFile);
+            if (first == null) return false;
+            Logs.logWarning("Skipping duplicate item <blue>" + id + "</blue> in " + itemFile + ". Already defined in " + first + ".");
+            return true;
+        });
         ParsedItemConfig parsedItemConfig = buildParsedItems(parseMap, errorItem);
 
         if (parsedItemConfig.configUpdated())

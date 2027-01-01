@@ -100,7 +100,8 @@ public class ItemBuilder {
     // Built lazily and read from multiple region threads on Folia (e.g. the
     // /oraxen give fan-out); volatile plus synchronized regen keeps readers
     // from observing a partially published stack.
-    private volatile ItemStack finalItemStack;
+    private record BuiltItem(ItemStack stack, CompiledItemTemplate schema) {}
+    private volatile BuiltItem cachedItem;
 
     // 1.20.5+ properties
     @Nullable
@@ -303,16 +304,20 @@ public class ItemBuilder {
         return invulnerable.contains(cause);
     }
 
-    public ItemBuilder setType(final Material type) {
-        this.type = type;
+    private ItemBuilder invalidate() {
+        cachedItem = null;
         return this;
     }
 
+    public ItemBuilder setType(final Material type) {
+        this.type = type;
+        return invalidate();
+    }
+
     public ItemBuilder setAmount(int amount) {
-        if (amount > type.getMaxStackSize())
-            amount = type.getMaxStackSize();
-        this.amount = amount;
-        return this;
+        int limit = unstackable ? 1 : hasMaxStackSize() ? maxStackSize : type.getMaxStackSize();
+        this.amount = Math.min(amount, limit);
+        return invalidate();
     }
 
     @Nullable
@@ -323,13 +328,13 @@ public class ItemBuilder {
     public ItemBuilder setDisplayName(final String displayName) {
         this.displayName = displayName;
         this.displayNameMessage = null;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setDisplayName(@NotNull final Message message) {
         this.displayNameMessage = message;
         this.displayName = null;
-        return this;
+        return invalidate();
     }
 
     public boolean hasItemName() {
@@ -343,7 +348,7 @@ public class ItemBuilder {
 
     public ItemBuilder setItemName(String itemName) {
         this.itemName = itemName;
-        return this;
+        return invalidate();
     }
 
     public boolean hasLores() {
@@ -351,17 +356,17 @@ public class ItemBuilder {
     }
 
     public List<String> getLore() {
-        return lore != null ? lore : new ArrayList<>();
+        return lore != null ? new ArrayList<>(lore) : new ArrayList<>();
     }
 
     public ItemBuilder setLore(final List<String> lore) {
-        this.lore = lore;
-        return this;
+        this.lore = lore == null ? null : new ArrayList<>(lore);
+        return invalidate();
     }
 
     public ItemBuilder setUnbreakable(final boolean unbreakable) {
         this.unbreakable = unbreakable;
-        return this;
+        return invalidate();
     }
 
     public boolean isUnstackable() {
@@ -370,9 +375,11 @@ public class ItemBuilder {
 
     public ItemBuilder setUnstackable(final boolean unstackable) {
         this.unstackable = unstackable;
-        if (unstackable && VersionUtil.atOrAbove("1.20.5"))
-            maxStackSize = 1;
-        return this;
+        if (VersionUtil.atOrAbove("1.20.5")) {
+            if (unstackable) maxStackSize = 1;
+            else if (Integer.valueOf(1).equals(maxStackSize)) maxStackSize = null;
+        }
+        return invalidate();
     }
 
     @Nullable
@@ -382,7 +389,7 @@ public class ItemBuilder {
 
     public ItemBuilder setDurability(@Nullable Integer durability) {
         this.durability = durability;
-        return this;
+        return invalidate();
     }
 
     public boolean isDamagedOnBlockBreak() {
@@ -417,7 +424,7 @@ public class ItemBuilder {
 
     public ItemBuilder setColor(final Color color) {
         this.color = color;
-        return this;
+        return invalidate();
     }
 
     public boolean hasTrimPattern() {
@@ -451,9 +458,9 @@ public class ItemBuilder {
 
     public ItemBuilder setTrimPattern(final Key trimKey) {
         if (!Tag.ITEMS_TRIMMABLE_ARMOR.isTagged(type))
-            return this;
+            return invalidate();
         this.trimPattern = trimKey;
-        return this;
+        return invalidate();
     }
 
     public boolean hasItemModel() {
@@ -467,7 +474,7 @@ public class ItemBuilder {
 
     public ItemBuilder setItemModel(final NamespacedKey itemModel) {
         this.itemModel = itemModel;
-        return this;
+        return invalidate();
     }
 
     public boolean hasTooltipStyle() {
@@ -480,7 +487,7 @@ public class ItemBuilder {
 
     public ItemBuilder setTooltipStyle(NamespacedKey tooltipStyle) {
         this.tooltipStyle = tooltipStyle;
-        return this;
+        return invalidate();
     }
 
     public boolean hasEnchantable() {
@@ -494,7 +501,7 @@ public class ItemBuilder {
 
     public ItemBuilder setEnchantable(Integer enchantable) {
         this.enchantable = enchantable;
-        return this;
+        return invalidate();
     }
 
     public boolean hasDamageResistant() {
@@ -507,12 +514,12 @@ public class ItemBuilder {
 
     public ItemBuilder setDamageResistant(final Tag<DamageType> damageResistant) {
         this.damageResistant = damageResistant;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setGlider(final boolean glider) {
         this.isGlider = glider;
-        return this;
+        return invalidate();
     }
 
     public boolean hasUseRemainder() {
@@ -521,23 +528,22 @@ public class ItemBuilder {
 
     @Nullable
     public ItemStack getUseRemainder() {
-        return useRemainder;
+        return useRemainder == null ? null : useRemainder.clone();
     }
 
     public ItemBuilder setUseRemainder(@Nullable final ItemStack itemStack) {
-        this.useRemainder = itemStack;
+        this.useRemainder = itemStack == null ? null : itemStack.clone();
         deferredUseRemainder = null;
         // Invalidate any stack cached before the remainder was attached. Another
         // item's use_remainder chain may already have built this item, and build()
         // would otherwise keep returning the stale clone without the component.
-        finalItemStack = null;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder deferUseRemainder(@Nullable final ItemReference remainder) {
         useRemainder = null;
         deferredUseRemainder = remainder;
-        return this;
+        return invalidate();
     }
 
     public void resolveUseRemainder() {
@@ -557,7 +563,7 @@ public class ItemBuilder {
             ItemBuilder remainderBuilder = id == null ? null : itemResolver.apply(id);
             if (remainderBuilder != null) remainderBuilder.resolveUseRemainder(itemResolver);
             ItemStack remainder = deferredUseRemainder.build(itemResolver);
-            setUseRemainder(remainderBuilder == null ? remainder : ItemUpdater.updateItem(remainder));
+            setUseRemainder(remainder);
         } catch (IllegalArgumentException exception) {
             Logs.logWarning("The use_remainder is invalid because <blue>" + exception.getMessage() + "</blue>. The component will be skipped.");
             deferredUseRemainder = null;
@@ -577,7 +583,7 @@ public class ItemBuilder {
 
     public ItemBuilder setUseCooldownComponent(@Nullable final UseCooldownComponent useCooldownComponent) {
         this.useCooldownComponent = useCooldownComponent;
-        return this;
+        return invalidate();
     }
 
     public boolean hasEquippableComponent() {
@@ -594,7 +600,7 @@ public class ItemBuilder {
     public ItemBuilder setEquippableComponent(@Nullable final EquippableComponent equippableComponent) {
         genericComponents.remove("equippable");
         this.equippableComponent = equippableComponent;
-        return this;
+        return invalidate();
     }
 
     public boolean hasFoodComponent() {
@@ -608,7 +614,7 @@ public class ItemBuilder {
 
     public ItemBuilder setFoodComponent(@Nullable FoodComponent foodComponent) {
         this.foodComponent = foodComponent;
-        return this;
+        return invalidate();
     }
 
     public boolean hasConsumableComponent() {
@@ -622,7 +628,7 @@ public class ItemBuilder {
 
     public <V> ItemBuilder setConsumableComponent(@Nullable V consumableComponent) {
         setComponent("consumable", consumableComponent);
-        return this;
+        return invalidate();
     }
 
     public boolean hasDeathProtectionComponent() {
@@ -636,7 +642,7 @@ public class ItemBuilder {
 
     public <V> ItemBuilder setDeathProtectionComponent(@Nullable V deathProtectionComponent) {
         setComponent("death_protection", deathProtectionComponent);
-        return this;
+        return invalidate();
     }
 
     public boolean hasToolComponent() {
@@ -650,7 +656,7 @@ public class ItemBuilder {
 
     public ItemBuilder setToolComponent(@Nullable ToolComponent toolComponent) {
         this.toolComponent = toolComponent;
-        return this;
+        return invalidate();
     }
 
     public boolean hasJukeboxPlayable() {
@@ -664,7 +670,7 @@ public class ItemBuilder {
 
     public ItemBuilder setJukeboxPlayable(@Nullable JukeboxPlayableComponent jukeboxPlayable) {
         this.jukeboxPlayable = jukeboxPlayable;
-        return this;
+        return invalidate();
     }
 
     public boolean hasEnchantmentGlintOverride() {
@@ -678,7 +684,7 @@ public class ItemBuilder {
 
     public ItemBuilder setEnchantmentGlintOverride(@Nullable Boolean enchantmentGlintOverride) {
         this.enchantmentGlintOverride = enchantmentGlintOverride;
-        return this;
+        return invalidate();
     }
 
     public boolean hasRarity() {
@@ -692,17 +698,17 @@ public class ItemBuilder {
 
     public ItemBuilder setRarity(@Nullable ItemRarity rarity) {
         this.rarity = rarity;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setFireResistant(boolean fireResistant) {
         this.fireResistant = fireResistant;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setHideToolTip(boolean hideToolTip) {
         this.hideToolTip = hideToolTip;
-        return this;
+        return invalidate();
     }
 
     public boolean hasMaxStackSize() {
@@ -717,43 +723,45 @@ public class ItemBuilder {
     public ItemBuilder setMaxStackSize(@Nullable Integer maxStackSize) {
         this.maxStackSize = maxStackSize;
         this.setUnstackable(maxStackSize != null && maxStackSize == 1);
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setBasePotionType(final PotionType potionType) {
         this.potionType = potionType;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder addPotionEffect(final PotionEffect potionEffect) {
         if (potionEffects == null)
             potionEffects = new ArrayList<>();
         potionEffects.add(potionEffect);
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setOwningPlayer(final OfflinePlayer owningPlayer) {
         this.owningPlayer = owningPlayer;
-        return this;
+        return invalidate();
     }
 
     public <T, Z> ItemBuilder setCustomTag(final NamespacedKey namespacedKey, final PersistentDataType<T, Z> dataType,
             final Z data) {
+        persistentDataMap.keySet().removeIf(space -> space.namespacedKey().equals(namespacedKey));
         persistentDataMap.put(new PersistentDataSpace(namespacedKey, dataType), data);
-        return this;
+        return invalidate();
     }
 
     @SuppressWarnings("unchecked")
     public <T, Z> Z getCustomTag(final NamespacedKey namespacedKey, final PersistentDataType<T, Z> dataType) {
-        for (final Map.Entry<PersistentDataSpace, Object> dataSpace : persistentDataMap.entrySet())
-            if (dataSpace.getKey().namespacedKey().equals(namespacedKey)
-                    && dataSpace.getKey().dataType().equals(dataType))
-                return (Z) dataSpace.getValue();
-        return null;
+        for (var entry : persistentDataMap.entrySet()) {
+            if (entry.getKey().namespacedKey().equals(namespacedKey))
+                return entry.getKey().dataType().equals(dataType) ? (Z) entry.getValue() : null;
+        }
+        return persistentDataContainer.has(namespacedKey, dataType)
+                ? persistentDataContainer.get(namespacedKey, dataType) : null;
     }
 
     public boolean hasCustomTag() {
-        return !persistentDataContainer.isEmpty();
+        return !persistentDataMap.isEmpty() || !persistentDataContainer.isEmpty();
     }
 
     Set<NamespacedKey> configuredTags() {
@@ -762,17 +770,20 @@ public class ItemBuilder {
 
     public <T, Z> void addCustomTag(NamespacedKey key, PersistentDataType<T, Z> type, Z value) {
         configuredTags.add(key);
-        persistentDataMap.put(new PersistentDataSpace(key, type), value);
+        setCustomTag(key, type, value);
     }
 
     public ItemBuilder removeCustomTag(NamespacedKey key) {
+        configuredTags.remove(key);
+        persistentDataMap.keySet().removeIf(space -> space.namespacedKey().equals(key));
         persistentDataContainer.remove(key);
-        return this;
+        itemStack.editMeta(meta -> meta.getPersistentDataContainer().remove(key));
+        return invalidate();
     }
 
     public ItemBuilder setCustomModelData(final int customModelData) {
         this.customModelData = customModelData;
-        return this;
+        return invalidate();
     }
 
     /**
@@ -781,7 +792,7 @@ public class ItemBuilder {
      */
     public ItemBuilder setCustomModelDataStrings(@Nullable final List<String> strings) {
         this.customModelDataStrings = strings != null ? new ArrayList<>(strings) : null;
-        return this;
+        return invalidate();
     }
 
     /**
@@ -790,14 +801,14 @@ public class ItemBuilder {
      */
     public ItemBuilder setCustomModelDataFloats(@Nullable final List<Float> floats) {
         this.customModelDataFloats = floats != null ? new ArrayList<>(floats) : null;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder addItemFlags(final ItemFlag... itemFlags) {
         if (this.itemFlags == null)
             this.itemFlags = EnumSet.noneOf(ItemFlag.class); // Use EnumSet for better performance
         Collections.addAll(this.itemFlags, itemFlags);
-        return this;
+        return invalidate();
     }
 
     public List<ItemFlag> getItemFlags() {
@@ -818,14 +829,14 @@ public class ItemBuilder {
                 legacyAttributeModifiers.put(attribute, attributeModifier);
             }
         }
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder addAttributeEntry(final AttributeModifierEntry entry) {
         if (entry != null) {
             attributeEntries.add(entry);
         }
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder addAllAttributeModifiers(final Multimap<Attribute, AttributeModifier> attributeModifiers) {
@@ -834,7 +845,7 @@ public class ItemBuilder {
                 addAttributeModifiers(entry.getKey(), entry.getValue());
             }
         }
-        return this;
+        return invalidate();
     }
 
     public List<AttributeModifierEntry> getAttributeEntries() {
@@ -843,28 +854,28 @@ public class ItemBuilder {
 
     public ItemBuilder setTropicalFishBucketBodyColor(final DyeColor bodyColor) {
         this.bodyColor = bodyColor;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setTropicalFishBucketPattern(final TropicalFish.Pattern pattern) {
         this.pattern = pattern;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder setTropicalFishBucketPatternColor(final DyeColor patternColor) {
         this.patternColor = patternColor;
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder addEnchant(final Enchantment enchant, final int level) {
         enchantments.put(enchant, level);
-        return this;
+        return invalidate();
     }
 
     public ItemBuilder addEnchants(final Map<Enchantment, Integer> enchants) {
         for (final Map.Entry<Enchantment, Integer> enchant : enchants.entrySet())
             addEnchant(enchant.getKey(), enchant.getValue());
-        return this;
+        return invalidate();
     }
 
     public boolean hasOraxenMeta() {
@@ -877,7 +888,7 @@ public class ItemBuilder {
 
     public ItemBuilder setOraxenMeta(final OraxenMeta itemResources) {
         oraxenMeta = itemResources;
-        return this;
+        return invalidate();
     }
 
     public ItemStack getReferenceClone() {
@@ -977,8 +988,19 @@ public class ItemBuilder {
         applyAttributeModifiersComponent(itemStack);
         // Build into a local and publish once so concurrent readers never see
         // an intermediate stack.
-        finalItemStack = genericComponents.isEmpty() && unsetComponents.isEmpty() ? itemStack
-                : NMSHandlers.getHandler().applyGenericComponents(itemStack, genericComponents, unsetComponents);
+        ItemStack template = genericComponents.isEmpty() && unsetComponents.isEmpty() ? itemStack.clone()
+                : NMSHandlers.getHandler().applyGenericComponents(itemStack.clone(), genericComponents, unsetComponents);
+
+        // Compile before stamping so the fingerprint never includes itself or a per-item UUID.
+        String id = hasOraxenMeta() ? OraxenItems.getIdByItem(this) : null;
+        CompiledItemTemplate schema = null;
+        if (id != null && id.equals(OraxenItems.getIdByItem(template)) && !getOraxenMeta().isNoUpdate()) {
+            var policy = ItemReconciliationPolicy.PRESERVE_USER_DATA;
+            long hash = ItemCompiler.computeStackFingerprint(id, template, unsetComponents(), unstackable, policy);
+            schema = new CompiledItemTemplate(id, hash, policy);
+            template.editMeta(meta -> ItemCompiler.stampSchemaHash(meta, hash));
+        }
+        cachedItem = new BuiltItem(template, schema);
 
         return this;
     }
@@ -1000,7 +1022,7 @@ public class ItemBuilder {
             damageable.setMaxDamage(durability);
         if (hasItemName())
             itemMeta.itemName(AdventureUtils.MINI_MESSAGE.deserialize(itemName));
-        if (hasMaxStackSize())
+        if (hasMaxStackSize() || itemMeta.hasMaxStackSize())
             itemMeta.setMaxStackSize(maxStackSize);
         if (hasEnchantmentGlintOverride())
             itemMeta.setEnchantmentGlintOverride(enchantmentGlintOverride);
@@ -1040,7 +1062,7 @@ public class ItemBuilder {
             itemMeta.setItemModel(itemModel);
         if (hasTooltipStyle())
             itemMeta.setTooltipStyle(tooltipStyle);
-        if (hasUseRemainder())
+        if (hasUseRemainder() || itemMeta.hasUseRemainder())
             itemMeta.setUseRemainder(useRemainder);
         if (hasEnchantable())
             itemMeta.setEnchantable(enchantable);
@@ -1265,40 +1287,33 @@ public class ItemBuilder {
     }
 
     public ItemStack[] buildArray(final int amount) {
-        final ItemStack built = build();
-        final int max = built.getMaxStackSize();
-        final int rest = max == amount ? amount : amount % max;
-        final int iterations = amount > max ? (amount - rest) / max : 0;
-        final ItemStack[] output = new ItemStack[iterations + (rest > 0 ? 1 : 0)];
-        for (int index = 0; index < iterations; index++) {
-            ItemStack clone = built.clone();
-            clone.setAmount(max);
-            if (unstackable)
-                clone = handleUnstackable(clone);
-            output[index] = ItemUpdater.updateItem(clone);
-        }
-        if (rest != 0) {
-            ItemStack clone = built.clone();
-            clone.setAmount(rest);
-            if (unstackable)
-                clone = handleUnstackable(clone);
-            output[iterations] = ItemUpdater.updateItem(clone);
+        if (amount <= 0) return new ItemStack[0];
+        ItemStack first = build();
+        int max = unstackable ? 1 : Math.max(1, first.getMaxStackSize());
+        ItemStack[] output = new ItemStack[1 + (amount - 1) / max];
+        for (int i = 0; i < output.length; i++) {
+            ItemStack stack = i == 0 ? first : build();
+            stack.setAmount(Math.min(max, amount - i * max));
+            output[i] = stack;
         }
         return output;
     }
 
-    public ItemStack build() {
-        ItemStack current = finalItemStack;
-        if (current == null) {
-            synchronized (this) {
-                current = finalItemStack;
-                if (current == null) {
-                    regen();
-                    current = finalItemStack;
-                }
-            }
+    private BuiltItem template() {
+        BuiltItem current = cachedItem;
+        if (current != null) return current;
+        synchronized (this) {
+            if (cachedItem == null) regen();
+            return cachedItem;
         }
-        ItemStack builtItem = current.clone();
+    }
+
+    CompiledItemTemplate compiledTemplate() {
+        return template().schema();
+    }
+
+    public ItemStack build() {
+        ItemStack builtItem = template().stack().clone();
         if (unstackable)
             return handleUnstackable(builtItem);
         else
@@ -1306,13 +1321,15 @@ public class ItemBuilder {
     }
 
     private ItemStack handleUnstackable(ItemStack item) {
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null || VersionUtil.atOrAbove("1.20.5"))
-            return item;
-        meta.getPersistentDataContainer().set(UNSTACKABLE_KEY, DataType.UUID, UUID.randomUUID());
-        item.setItemMeta(meta);
-        item.setAmount(1);
+        if (!VersionUtil.atOrAbove("1.20.5")) {
+            assignUniqueId(item);
+            item.setAmount(1);
+        }
         return item;
+    }
+
+    public static void assignUniqueId(ItemStack item) {
+        item.editMeta(meta -> meta.getPersistentDataContainer().set(UNSTACKABLE_KEY, DataType.UUID, UUID.randomUUID()));
     }
 
     private boolean isLegacyFormatted(@Nullable String input) {
@@ -1340,12 +1357,18 @@ public class ItemBuilder {
     public void setComponent(String type, Object component) {
         String key = NMSHandler.normalizeComponentKey(type);
         if (component == null) genericComponents.remove(key);
-        else genericComponents.put(key, component);
+        else {
+            unsetComponents.remove(key);
+            genericComponents.put(key, component);
+        }
+        invalidate();
     }
 
     public void unsetComponent(String type) {
         String key = NMSHandler.normalizeComponentKey(type);
+        genericComponents.remove(key);
         unsetComponents.add(key);
+        invalidate();
         if (key.equals("max_stack_size")) setMaxStackSize(null);
     }
 

@@ -10,7 +10,9 @@ import dev.triumphteam.gui.guis.StorageGui;
 import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenBlocks;
 import io.th0rgal.oraxen.api.OraxenItems;
+import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemBuilder;
+import io.th0rgal.oraxen.items.ItemUpdater;
 import io.th0rgal.oraxen.mechanics.Mechanic;
 import io.th0rgal.oraxen.mechanics.provided.gameplay.furniture.FurnitureMechanic;
 import io.th0rgal.oraxen.utils.AdventureUtils;
@@ -377,7 +379,15 @@ public class StorageMechanic {
         while (size > rows * 9 && (contents[size - 1] == null || contents[size - 1].getType().isAir())) size--;
         int visibleRows = Math.max(rows, (size + 8) / 9);
         StorageGui gui = Gui.storage().title(AdventureUtils.MINI_MESSAGE.deserialize(title)).rows(visibleRows).create();
-        if (size > 0) gui.getInventory().setContents(size == contents.length ? contents : Arrays.copyOf(contents, size));
+        if (size > 0) {
+            ItemStack[] stored = Arrays.copyOf(contents, size);
+            for (int slot = 0; slot < size; slot++) {
+                if (!OraxenItems.exists(stored[slot])) continue;
+                if (!Settings.UPDATE_ITEMS.toBool()) break;
+                stored[slot] = ItemUpdater.updateItem(stored[slot]);
+            }
+            gui.getInventory().setContents(stored);
+        }
         return gui;
     }
 

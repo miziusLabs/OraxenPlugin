@@ -32,7 +32,7 @@ public class FoodMechanicListener implements Listener {
         }
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onEatingFood(PlayerItemConsumeEvent event) {
         Player player = event.getPlayer();
         PlayerInventory inventory = player.getInventory();
@@ -48,7 +48,9 @@ public class FoodMechanicListener implements Listener {
             if (player.getGameMode() != GameMode.CREATIVE) {
                 ItemStack itemInHand = player.getInventory().getItem(event.getHand());
                 ItemUtils.subtract(itemInHand, 1);
-                if (mechanic.hasReplacement()) inventory.addItem(mechanic.getReplacement());
+                ItemStack replacement = mechanic.getReplacement();
+                if (replacement != null) inventory.addItem(replacement).values()
+                        .forEach(leftover -> player.getWorld().dropItem(player.getLocation(), leftover));
             }
 
             if (mechanic.hasEffects() && Math.random() <= mechanic.getEffectProbability())

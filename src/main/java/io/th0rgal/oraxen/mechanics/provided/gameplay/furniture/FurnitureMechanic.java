@@ -884,11 +884,12 @@ public class FurnitureMechanic extends Mechanic {
 
     public Entity place(Location location) {
 
-        return place(location, OraxenItems.getItemById(getItemID()).build(), 0f, null, true);
+        return place(location, 0f, null);
     }
 
     public Entity place(Location location, Float yaw, BlockFace facing) {
-        return place(location, OraxenItems.getItemById(getItemID()).build(), yaw, facing, true);
+        var builder = OraxenItems.getItemById(getItemID());
+        return builder == null ? null : place(location, builder.build(), yaw, facing, true);
     }
 
     public Entity place(Location location, ItemStack originalItem, Float yaw, BlockFace facing, boolean checkSpace) {

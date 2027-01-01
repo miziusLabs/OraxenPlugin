@@ -89,7 +89,10 @@ public class NoteBlockMechanicListener implements Listener {
             if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
                 mechanic = mechanic.getDirectional().getParentMechanic();
 
-            ItemStack itemStack = OraxenItems.getItemById(mechanic.getItemID()).build();
+            if (mechanic == null) return;
+            var builder = OraxenItems.getItemById(mechanic.getItemID());
+            if (builder == null) return;
+            ItemStack itemStack = builder.build();
             fallingBlock.setDropItem(false);
             fallingBlock.getWorld().dropItemNaturally(fallingBlock.getLocation(), itemStack);
         }
@@ -459,11 +462,11 @@ public class NoteBlockMechanicListener implements Listener {
             NoteBlockMechanic mechanic = OraxenBlocks.getNoteBlockMechanic(block);
             if (mechanic == null) return;
 
-            ItemStack item;
-            if (mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock())
-                item = OraxenItems.getItemById(mechanic.getDirectional().getParentBlock()).build();
-            else
-                item = OraxenItems.getItemById(mechanic.getItemID()).build();
+            String id = mechanic.isDirectional() && !mechanic.getDirectional().isParentBlock()
+                    ? mechanic.getDirectional().getParentBlock() : mechanic.getItemID();
+            var builder = OraxenItems.getItemById(id);
+            if (builder == null) return;
+            ItemStack item = builder.build();
             for (int i = 0; i <= 8; i++) {
                 if (player.getInventory().getItem(i) == null) continue;
                 if (Objects.equals(OraxenItems.getIdByItem(player.getInventory().getItem(i)), OraxenItems.getIdByItem(item))) {

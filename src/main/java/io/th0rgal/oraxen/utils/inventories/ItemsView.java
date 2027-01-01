@@ -7,7 +7,6 @@ import io.th0rgal.oraxen.OraxenPlugin;
 import io.th0rgal.oraxen.api.OraxenItems;
 import io.th0rgal.oraxen.configs.Settings;
 import io.th0rgal.oraxen.items.ItemBuilder;
-import io.th0rgal.oraxen.items.ItemUpdater;
 import io.th0rgal.oraxen.utils.AdventureUtils;
 import io.th0rgal.oraxen.utils.ItemUtils;
 import io.th0rgal.oraxen.utils.logs.Logs;
@@ -107,7 +106,7 @@ public class ItemsView {
             ItemStack itemStack = builder.build();
             if (ItemUtils.isEmpty(itemStack)) continue;
 
-            gui.addItem(new GuiItem(itemStack, e -> e.getWhoClicked().getInventory().addItem(ItemUpdater.updateItem(e.getCurrentItem().clone()))));
+            gui.addItem(new GuiItem(itemStack, e -> e.getWhoClicked().getInventory().addItem(builder.build())));
         }
 
         ItemStack nextPage = InventoryIcons.resolve(Settings.ORAXEN_INV_NEXT_ICON, "arrow_next_icon", Material.ARROW)

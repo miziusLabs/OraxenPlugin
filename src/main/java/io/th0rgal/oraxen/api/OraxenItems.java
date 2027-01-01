@@ -147,7 +147,7 @@ public class OraxenItems {
     }
 
     public static String getIdByItem(final ItemBuilder item) {
-        return item.getCustomTag(ITEM_ID, PersistentDataType.STRING);
+        return item == null ? null : item.getCustomTag(ITEM_ID, PersistentDataType.STRING);
     }
 
     public static String getIdByItem(final ItemStack item) {
@@ -159,7 +159,7 @@ public class OraxenItems {
             return null;
 
         PersistentDataContainer container = itemMeta.getPersistentDataContainer();
-        return container.isEmpty() ? null : container.get(ITEM_ID, PersistentDataType.STRING);
+        return container.has(ITEM_ID, PersistentDataType.STRING) ? container.get(ITEM_ID, PersistentDataType.STRING) : null;
     }
 
     public static boolean exists(final String itemId) {
@@ -210,8 +210,9 @@ public class OraxenItems {
                 }
                 switch (param[0].toLowerCase(Locale.ROOT)) {
                     case "type" -> {
-                        if (exists(param[1]))
-                            itemStack = getItemById(param[1]).build().clone();
+                        ItemBuilder builder = getItemById(param[1]);
+                        if (builder != null)
+                            itemStack = builder.build();
                         else
                             Message.ITEM_NOT_FOUND.log(AdventureUtils.tagResolver("item", param[1]));
                     }
